@@ -1,7 +1,7 @@
 //! The formatting in SRT files: some HTML, and some tags of ASS. Also what
 //! formats need that are made like HTML.
 
-use crate::cue::{Align, Cue, Edge, Look, push, trim};
+use crate::cue::{Align, Cue, Edge, Look, push, trim, trim_lines};
 use crate::webvtt::text::entity as any_entity;
 use crate::{Color, Span};
 
@@ -292,19 +292,7 @@ impl Flow {
     }
 
     pub fn finish(mut self) -> Vec<Span> {
-        // Spaces at the end of lines matter when they are not on the left.
-        for i in 0..self.spans.len() {
-            let ends = self
-                .spans
-                .get(i + 1)
-                .is_some_and(|next| next.text.starts_with('\n'));
-            let text = &mut self.spans[i].text;
-            *text = text.replace(" \n", "\n");
-            if ends && text.ends_with(' ') {
-                text.pop();
-            }
-        }
-        self.spans.retain(|span| !span.text.is_empty());
+        trim_lines(&mut self.spans);
         self.spans
     }
 }

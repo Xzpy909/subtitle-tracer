@@ -1,4 +1,4 @@
-use crate::{encoding, files, srt};
+use crate::{encoding, files, srt, xml};
 
 /// A subtitle format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -40,6 +40,20 @@ pub enum Format {
     SpruceStl,
     /// Lyrics (`.lrc`).
     Lrc,
+    /// TTML, also called DFXP, with its profiles IMSC, EBU-TT and SMPTE-TT, as a
+    /// file or in the way of MP4 files (`stpp`).
+    Ttml,
+    /// TTML in MP4 files for Smooth Streaming (`dfxp`), whose times count from
+    /// the start of each packet.
+    TtmlSmooth,
+    /// The pictures of a TTML file, from
+    /// [`read_ttml_pictures`](crate::read_ttml_pictures).
+    TtmlPictures,
+    /// The subtitles of digital cinema, by Texas Instruments ("Interop") and by
+    /// SMPTE.
+    DcSubtitle,
+    /// Universal Subtitle Format, as a file or in a Matroska file.
+    Usf,
     /// Presentation graphics of Blu-ray discs, also in `.sup` files.
     Pgs,
     /// Subtitles of DVDs, also in pairs of `.idx` and `.sub` files.
@@ -69,6 +83,12 @@ impl Format {
         if text.lines().any(is_index) {
             return Some(Format::VobSub);
         }
+        match xml::root_name(&text) {
+            Some("tt") => return Some(Format::Ttml),
+            Some("DCSubtitle" | "SubtitleReel") => return Some(Format::DcSubtitle),
+            Some("USFSubtitles") => return Some(Format::Usf),
+            _ => {}
+        }
         if srt::is_srt(&text) {
             return Some(Format::Srt);
         }
@@ -83,6 +103,7 @@ impl Format {
             "D_WEBVTT/SUBTITLES" | "D_WEBVTT/CAPTIONS" | "D_WEBVTT/DESCRIPTIONS" => {
                 Format::WebVttWebm
             }
+            "S_TEXT/USF" => Format::Usf,
             "S_HDMV/PGS" => Format::Pgs,
             "S_VOBSUB" => Format::VobSub,
             _ => return None,
@@ -94,6 +115,8 @@ impl Format {
         Some(match &kind {
             b"tx3g" => Format::Tx3g,
             b"wvtt" => Format::WebVttMp4,
+            b"stpp" => Format::Ttml,
+            b"dfxp" => Format::TtmlSmooth,
             _ => return None,
         })
     }

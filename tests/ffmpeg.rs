@@ -13,7 +13,8 @@ use std::{env, fs};
 
 use common::{Set, idx_and_sub, spu, sup};
 use subtitle_tracer::{
-    Decoder, Format, Item, Options, Picture, TextFile, Track, read_sup, read_vobsub,
+    Cue, Decoder, Format, Item, Options, Picture, TextFile, Track, read_sup, read_ttml_pictures,
+    read_vobsub,
 };
 
 fn folder(name: &str) -> PathBuf {
@@ -150,6 +151,89 @@ fn other_text() {
         }
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// TTML that FFmpeg makes of an SRT file.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn ttml() {
+    let srt = "1\n00:00:01,000 --> 00:00:02,500\nOne\ntwo & 3 < 4\n\n\
+               2\n00:00:03,040 --> 00:00:04,000\nfour\n";
+    let (from, to) = (folder("ttml").join("a.srt"), folder("ttml").join("a.ttml"));
+    fs::write(&from, srt).unwrap();
+    ffmpeg(&["-i", from.to_str().unwrap(), "-y", to.to_str().unwrap()]);
+    let read = |text: &[u8]| {
+        let cues = TextFile::parse(text, &Options::default()).unwrap().cues;
+        let cue = |cue: Cue| (cue.start, cue.end, cue.plain_text());
+        cues.into_iter().map(cue).collect::<Vec<_>>()
+    };
+    let ours = read(&fs::read(&to).unwrap());
+    assert_eq!(ours, read(srt.as_bytes()));
+}
+
+/// All kinds of PNG pictures inside of TTML documents.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn png() {
+    let folder = folder("png");
+    let formats = [
+        "rgba", "rgb24", "pal8", "gray", "ya8", "rgb48be", "rgba64be", "gray16be", "ya16be",
+        "monob",
+    ];
+    // The filters of the lines, and an order of the pixels for slow networks.
+    for (format, prediction) in formats
+        .into_iter()
+        .zip(["mixed", "paeth", "avg"].into_iter().cycle())
+    {
+        for interlace in ["none", "adam7"] {
+            let path = folder.join(format!("{format}-{interlace}.png"));
+            let path = path.to_str().unwrap();
+            let filter = format!(
+                "testsrc2=s=61x37,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='X*4',format={format}"
+            );
+            let interlace = if interlace == "adam7" {
+                "+ildct"
+            } else {
+                "-ildct"
+            };
+            ffmpeg(&[
+                "-f",
+                "lavfi",
+                "-i",
+                &filter,
+                "-frames:v",
+                "1",
+                "-pred",
+                prediction,
+                "-flags",
+                interlace,
+                "-y",
+                path,
+            ]);
+            let expected = ffmpeg(&["-i", path, "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
+            let data = common::base64(&fs::read(path).unwrap());
+            let text = format!(
+                "<tt><body><div end='1s' smpte:backgroundImage='data:image/png;base64,{data}'/></body></tt>"
+            );
+            let track = read_ttml_pictures(text.as_bytes()).unwrap();
+            let mut decoder = Decoder::new(track.format, b"").unwrap();
+            decoder.push(&track.packets[0].data, None, 0, None).unwrap();
+            let Some(Item::Picture(picture)) = decoder.next_item() else {
+                panic!("{path}");
+            };
+            let part = &picture.parts[0];
+            assert_eq!((part.width, part.height), (61, 37));
+            for (ours, theirs) in part.pixels.chunks(4).zip(expected.chunks(4)) {
+                let alpha = i32::from(theirs[3]);
+                assert_eq!(i32::from(ours[3]), alpha, "{path}");
+                for i in 0..3 {
+                    let color = i32::from(theirs[i]) * alpha / 255;
+                    // FFmpeg rounds 16 bits, and only the upper half is used here.
+                    assert!((i32::from(ours[i]) - color).abs() <= 1, "{path}");
+                }
+            }
+        }
+    }
 }
 
 /// Draws the subtitles over a gray video with FFmpeg and here.

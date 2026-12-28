@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 
-use crate::{Cue, Error, Format, Picture, Result, encoding, pgs, srt, tx3g, vobsub, webvtt};
+use crate::{
+    Cue, Error, Format, Picture, Result, encoding, pgs, png, srt, ttml, tx3g, usf, vobsub, webvtt,
+};
 
 /// What a [`Decoder`] gives.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +37,10 @@ enum Kind {
     WebVttWebm(webvtt::Header),
     WebVttMp4(webvtt::Header),
     Tx3g(tx3g::Decoder),
+    /// The format is one of the two for text.
+    Ttml(Format, ttml::Video),
+    TtmlPictures,
+    Usf(usf::Styles),
     Pgs(pgs::Decoder),
     VobSub(vobsub::Decoder),
 }
@@ -44,7 +50,7 @@ impl Decoder {
     ///
     /// | | |
     /// |---|---|
-    /// | WebVTT, VobSub | `CodecPrivate` of the Matroska track |
+    /// | WebVTT, VobSub, USF | `CodecPrivate` of the Matroska track |
     /// | WebVTT in MP4 | Contents of the `vttC` box |
     /// | tx3g | Sample description without the box header and the 8 bytes that all descriptions start with |
     ///
@@ -56,6 +62,9 @@ impl Decoder {
             Format::WebVttWebm => Kind::WebVttWebm(webvtt::Header::default()),
             Format::WebVttMp4 => Kind::WebVttMp4(webvtt::Header::parse(config)),
             Format::Tx3g => Kind::Tx3g(tx3g::Decoder::new(config)),
+            Format::Ttml | Format::TtmlSmooth => Kind::Ttml(format, ttml::Video::default()),
+            Format::TtmlPictures => Kind::TtmlPictures,
+            Format::Usf => Kind::Usf(usf::Styles::parse(&encoding::decode_packet(config))),
             Format::Pgs => Kind::Pgs(pgs::Decoder::default()),
             Format::VobSub => Kind::VobSub(vobsub::Decoder::new(config)),
             _ => return Err(Error::Unsupported("this format only exists as files")),
@@ -67,10 +76,12 @@ impl Decoder {
     }
 
     /// Tells the size of the track in an MP4 file, or else that of the video.
-    /// Only tx3g needs it, for the size and place of its text.
+    /// Only tx3g and TTML need it, for the size and place of their text.
     pub fn set_size(&mut self, width: u32, height: u32) {
-        if let Kind::Tx3g(decoder) = &mut self.kind {
-            decoder.set_size(width, height);
+        match &mut self.kind {
+            Kind::Tx3g(decoder) => decoder.set_size(width, height),
+            Kind::Ttml(_, video) => video.size = Some((width, height)),
+            _ => {}
         }
     }
 
@@ -102,6 +113,25 @@ impl Decoder {
             }
             Kind::WebVttMp4(header) => header.mp4_cues(data, &mut cues),
             Kind::Tx3g(decoder) => decoder.decode(data, &mut cues),
+            Kind::Ttml(format, video) => {
+                // Pictures can follow the document.
+                let at = data.windows(8).position(|part| part == png::SIGNATURE);
+                let (text, attached) = data.split_at(at.unwrap_or(data.len()));
+                let text = encoding::decode_packet(text);
+                // The times are in the document.
+                let cues = ttml::packet_cues(&text, *format, *video, start, end);
+                self.items.extend(cues.into_iter().map(Item::Text));
+                let pictures = ttml::decode_pictures(&text, attached, *format, *video, start, end);
+                pictures.map(|pictures| {
+                    self.items.extend(pictures.into_iter().map(Item::Picture));
+                })
+            }
+            Kind::TtmlPictures => ttml::decode_picture(data, start, end)
+                .map(|picture| self.items.push_back(Item::Picture(picture))),
+            Kind::Usf(styles) => {
+                cues.extend(styles.packet_cues(&encoding::decode_packet(data)));
+                Ok(())
+            }
             Kind::Pgs(decoder) => decoder.decode(data, start, end, &mut self.items),
             Kind::VobSub(decoder) => decoder.decode(data, start, end, &mut self.items),
         };

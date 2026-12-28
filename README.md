@@ -14,6 +14,9 @@ of pictures become pictures to lay over the video.
 | Timed text (tx3g) | | | Yes |
 | PGS (Blu-ray) | `.sup` | Yes | |
 | VobSub (DVD) | `.idx` with `.sub` | Yes | |
+| TTML: DFXP, IMSC, EBU-TT, SMPTE-TT | `.ttml`, `.dfxp`, `.xml` | | `stpp`, `dfxp` |
+| DCSubtitle (cinema), Interop and SMPTE | `.xml` | | |
+| USF | `.usf` | Yes | |
 
 And these, which only exist as text files: MicroDVD, SubViewer 1 and 2, MPL2,
 TMPlayer, VPlayer, SAMI, RealText, JACOsub, PJS, MPSub, AQTitle, Spruce STL and
@@ -36,6 +39,15 @@ What is left out:
 - **JACOsub:** colors and fonts of the settings, pictures, effects and the date
 - **Spruce STL:** colors, the font size and fades
 - **LRC:** the times of single words
+- **TTML:** outlines and shadows of the text, line heights, emphasis marks, the
+  shape of the picture if it is not that of the video, and pictures in other
+  files. Readings of ruby text are put in parentheses. The alignment of lines
+  among each other (`ebutts:multiRowAlign`) does nothing.
+- **DCSubtitle:** fades, effects, distances between letters, depth, the fonts it
+  brings along and pictures
+- **USF:** karaoke, rotation, pictures, and outlines and shadows. Sizes in pixels
+  are taken for those on a screen of 640 × 480. The way in which Matroska stores
+  it is written down nowhere, so that part is a guess.
 
 ## Use
 
@@ -83,8 +95,9 @@ while let Some(item) = decoder.next_item() {
 After a seek, call `Decoder::reset` and go on from a packet for which
 `Format::is_key` is true.
 
-`read_sup` and `read_vobsub` turn files with pictures into the same kind of
-packets. For tx3g, `Decoder::set_size` tells the size of the track.
+`read_sup`, `read_vobsub` and `read_ttml_pictures` turn files with pictures into
+the same kind of packets. For tx3g and TTML, `Decoder::set_size` tells the size of
+the track.
 
 To turn a text file into ASS:
 
@@ -97,7 +110,7 @@ cargo run --example convert -- Moonforge.srt > Moonforge.ass
 1. **The most common formats** (done): SRT, WebVTT, tx3g, PGS, VobSub
 2. **Other text files** (done): MicroDVD, SubViewer, MPL2, TMPlayer, VPlayer, SAMI,
    RealText, JACOsub, PJS, MPSub, AQTitle, Spruce STL, LRC
-3. **XML:** TTML, IMSC, EBU-TT, SMPTE-TT, TTML in MP4, DCSubtitle, USF
+3. **XML** (done): TTML, IMSC, EBU-TT, SMPTE-TT, TTML in MP4, DCSubtitle, USF
 4. **Other pictures:** DVB, XSUB, SVCD, CVD
 5. **American captions:** CEA-608, CEA-708, SCC, MCC
 6. **European and Japanese broadcast:** EBU STL, Teletext, ARIB

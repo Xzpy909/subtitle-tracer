@@ -25,11 +25,16 @@ impl<'a> Scan<'a> {
 
     /// Takes the digits of a number.
     pub fn digits(&mut self) -> Option<&'a str> {
+        self.all_digits().filter(|digits| digits.len() <= 9)
+    }
+
+    /// The same without a limit.
+    pub fn all_digits(&mut self) -> Option<&'a str> {
         let is_other = |c: char| !c.is_ascii_digit();
         let end = self.0.find(is_other).unwrap_or(self.0.len());
         let (digits, rest) = self.0.split_at(end);
         self.0 = rest;
-        (1..=9).contains(&end).then_some(digits)
+        Some(digits).filter(|digits| !digits.is_empty())
     }
 
     pub fn number(&mut self) -> Option<i64> {
@@ -49,7 +54,7 @@ impl<'a> Scan<'a> {
         let minutes = self.number()?;
         self.text(":")?;
         let seconds = self.number()?;
-        Some(((hours * 60 + minutes) * 60 + seconds) * SECOND)
+        whole_seconds((hours * 60 + minutes) * 60 + seconds)
     }
 
     /// The same with a point or comma and a part of a second.
@@ -62,3 +67,8 @@ impl<'a> Scan<'a> {
 
 /// In nanoseconds.
 pub(crate) const SECOND: i64 = 1_000_000_000;
+
+/// Turns seconds into nanoseconds, unless they are far too many.
+pub(crate) fn whole_seconds(seconds: i64) -> Option<i64> {
+    (seconds <= 1_000_000_000).then(|| seconds * SECOND)
+}

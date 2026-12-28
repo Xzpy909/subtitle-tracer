@@ -156,3 +156,79 @@ pub fn idx_and_sub(picture: &[u8]) -> (String, Vec<u8>) {
     );
     (index, sub)
 }
+
+/// A PNG picture of 4 × 2 pixels: red with growing opacity above, blue below.
+pub fn png() -> Vec<u8> {
+    let mut raw = Vec::new();
+    for color in [[255, 0, 0], [0, 0, 255]] {
+        raw.push(0);
+        for alpha in [0, 51, 102, 255] {
+            raw.extend(color);
+            raw.push(alpha);
+        }
+    }
+    // A single part that is not compressed.
+    let mut data = vec![0x78, 0x01, 1];
+    data.extend((raw.len() as u16).to_le_bytes());
+    data.extend((!(raw.len() as u16)).to_le_bytes());
+    data.extend(&raw);
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    data.extend((b << 16 | a).to_be_bytes());
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let header = [0, 0, 0, 4, 0, 0, 0, 2, 8, 6, 0, 0, 0];
+    for (kind, contents) in [(b"IHDR", &header[..]), (b"IDAT", &data), (b"IEND", &[])] {
+        png.extend((contents.len() as u32).to_be_bytes());
+        png.extend(kind);
+        png.extend(contents);
+        // The checksum is not looked at.
+        png.extend([0; 4]);
+    }
+    png
+}
+
+/// The same with premultiplied alpha.
+pub fn png_pixels() -> Vec<u8> {
+    let row = |color: usize| {
+        [0, 51, 102, 255].into_iter().flat_map(move |alpha| {
+            let mut pixel = [0, 0, 0, alpha];
+            pixel[color] = alpha;
+            pixel
+        })
+    };
+    row(0).chain(row(2)).collect()
+}
+
+pub fn base64(data: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::new();
+    for part in data.chunks(3) {
+        let bytes = [0, 1, 2].map(|i| u32::from(*part.get(i).unwrap_or(&0)));
+        let bits = bytes[0] << 16 | bytes[1] << 8 | bytes[2];
+        for i in 0..4 {
+            text.push(match i <= part.len() {
+                true => char::from(LETTERS[(bits >> (18 - 6 * i) & 63) as usize]),
+                false => '=',
+            });
+        }
+    }
+    text
+}
+
+/// A TTML document in which `address` is used as a picture for one and then for
+/// two places. `#i` is the one inside.
+pub fn picture_document(address: &str) -> String {
+    let data = base64(&png());
+    format!(
+        "<tt tts:extent='100px 50px'><head><metadata><smpte:image xml:id='i' imageType='PNG' encoding='Base64'>\
+         {data}</smpte:image></metadata><layout><region xml:id='r' tts:origin='10px 20px' tts:extent='4px 2px'/>\
+         <region xml:id='s' tts:origin='50% 0%' tts:extent='50% 100%'/></layout></head><body>\
+         <div region='r' begin='1s' end='3s' smpte:backgroundImage='{address}'/>\
+         <div region='s' begin='2s' end='3s' itts:forcedDisplay='true' smpte:backgroundImage='{address}' \
+         smpte:backgroundImageVertical='bottom'/></body></tt>"
+    )
+}

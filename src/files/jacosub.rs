@@ -72,7 +72,8 @@ pub(super) fn parse(input: &mut Input) -> Vec<Cue> {
     }
     let shift = shift.unwrap_or(Time(0, 0));
     let time = |Time(seconds, rest): Time| {
-        let time = (seconds + shift.0) * SECOND + (rest + shift.1) * SECOND / units;
+        let time = seconds.saturating_add(shift.0).saturating_mul(SECOND);
+        let time = time.saturating_add((rest + shift.1) * SECOND / units);
         time.max(0)
     };
     let read = |(start, end, line): &(Time, Time, String)| {

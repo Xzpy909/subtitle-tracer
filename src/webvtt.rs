@@ -11,6 +11,7 @@ use crate::bytes::Bytes;
 use crate::cue::{Cue, trim};
 use crate::encoding;
 use crate::file::{Warning, WarningKind, lines};
+use crate::scan::whole_seconds;
 use crate::{Error, Result};
 use css::Rule;
 use settings::{Region, Settings};
@@ -204,8 +205,8 @@ fn time(text: &str) -> Option<i64> {
     if parts.next().is_some() || seconds > 59 || minutes > 59 {
         return None;
     }
-    let total = (hours * 3600 + minutes * 60 + seconds) * 1000 + number(fraction, 3..=3)?;
-    Some(total * 1_000_000)
+    let seconds = whole_seconds(hours * 3600 + minutes * 60 + seconds)?;
+    Some(seconds + number(fraction, 3..=3)? * 1_000_000)
 }
 
 #[cfg(test)]

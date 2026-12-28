@@ -3,7 +3,7 @@
 use super::{Input, close, cue, piped};
 use crate::cue::{Cue, Look, push};
 use crate::file::{WarningKind, lines};
-use crate::scan::{SECOND, Scan};
+use crate::scan::{SECOND, Scan, whole_seconds};
 use crate::{Color, markup};
 
 /// Reads a file in which each line stands for itself.
@@ -167,7 +167,7 @@ fn lrc_time(line: &mut Scan, open: &str, close: &str) -> Option<i64> {
     rest.text(open)?;
     let minutes = rest.number()?;
     rest.text(":")?;
-    let mut time = (minutes * 60 + rest.number()?) * SECOND;
+    let mut time = whole_seconds(minutes * 60 + rest.number()?)?;
     if rest.one_of(".:").is_some() {
         time += rest.fraction()?;
     }
