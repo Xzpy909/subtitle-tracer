@@ -9,6 +9,7 @@ use subtitle_tracer::{
 const AT_25: Options = Options {
     encoding: None,
     frame_rate: Some(25.0),
+    channel: None,
 };
 
 fn read(text: &str) -> TextFile {

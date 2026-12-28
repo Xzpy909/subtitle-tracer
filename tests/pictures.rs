@@ -13,7 +13,7 @@ fn pictures(decoder: &mut Decoder) -> Vec<Picture> {
     std::iter::from_fn(|| decoder.next_item())
         .map(|item| match item {
             Item::Picture(picture) => picture,
-            Item::Text(cue) => panic!("{cue:?}"),
+            other => panic!("{other:?}"),
         })
         .collect()
 }

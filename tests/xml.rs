@@ -331,7 +331,7 @@ fn ttml_in_mp4() {
                 cue.end.unwrap() / SECOND,
                 cue.plain_text(),
             ),
-            Item::Picture(_) => panic!(),
+            _ => panic!(),
         });
         cues.collect::<Vec<_>>()
     };
@@ -374,7 +374,7 @@ fn ttml_pictures() {
     let pictures = |items: Vec<Item>| {
         let pictures = items.into_iter().map(|item| match item {
             Item::Picture(picture) => picture,
-            Item::Text(_) => panic!(),
+            _ => panic!(),
         });
         pictures.collect::<Vec<_>>()
     };

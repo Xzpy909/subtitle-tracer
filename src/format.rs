@@ -66,6 +66,21 @@ pub enum Format {
     Svcd,
     /// Subtitles of China Video Discs.
     Cvd,
+    /// Scenarist captions (`.scc`), which are CEA-608.
+    Scc,
+    /// MacCaption (`.mcc`), with CEA-608 and CEA-708.
+    Mcc,
+    /// A track with CEA-608 captions in an MP4 or MOV file (`c608`).
+    Cea608Mp4,
+    /// A track with CEA-708 captions in an MP4 or MOV file (`c708`).
+    Cea708Mp4,
+    /// The CEA-608 and CEA-708 captions inside of an H.264 video.
+    H264Captions,
+    /// The CEA-608 and CEA-708 captions inside of an HEVC video.
+    HevcCaptions,
+    /// The CEA-608 and CEA-708 captions inside of an MPEG-2 video, also those of
+    /// DVDs.
+    Mpeg2Captions,
 }
 
 impl Format {
@@ -85,6 +100,12 @@ impl Format {
         let (text, _) = encoding::decode(start, None);
         if text.starts_with("WEBVTT") {
             return Some(Format::WebVtt);
+        }
+        if text.trim_start().starts_with("Scenarist_SCC") {
+            return Some(Format::Scc);
+        }
+        if text.trim_start().starts_with("File Format=MacCaption_MCC") {
+            return Some(Format::Mcc);
         }
         let is_index =
             |line: &str| line.starts_with("# VobSub index file") || line.starts_with("timestamp:");
@@ -126,6 +147,29 @@ impl Format {
             b"wvtt" => Format::WebVttMp4,
             b"stpp" => Format::Ttml,
             b"dfxp" => Format::TtmlSmooth,
+            b"c608" => Format::Cea608Mp4,
+            b"c708" => Format::Cea708Mp4,
+            _ => return None,
+        })
+    }
+
+    /// The captions that a Matroska track with this codec ID can have inside of
+    /// its video. Nothing tells before whether there are any.
+    pub fn captions_in_matroska(codec_id: &str) -> Option<Format> {
+        Some(match codec_id {
+            "V_MPEG4/ISO/AVC" => Format::H264Captions,
+            "V_MPEGH/ISO/HEVC" => Format::HevcCaptions,
+            "V_MPEG2" => Format::Mpeg2Captions,
+            _ => return None,
+        })
+    }
+
+    /// The captions that an MP4 track with this type of sample description can
+    /// have inside of its video. Nothing tells before whether there are any.
+    pub fn captions_in_mp4(kind: [u8; 4]) -> Option<Format> {
+        Some(match &kind {
+            b"avc1" | b"avc3" => Format::H264Captions,
+            b"hvc1" | b"hev1" => Format::HevcCaptions,
             _ => return None,
         })
     }
@@ -135,10 +179,18 @@ impl Format {
     ///
     /// Text packets stand for themselves, but one that starts earlier may still
     /// be visible.
+    ///
+    /// Captions have no such packets. Start some seconds earlier, because the text
+    /// is sent before it is shown. What is incomplete then is left out.
     pub fn is_key(self, packet: &[u8]) -> bool {
         match self {
             Format::Pgs => crate::pgs::is_key(packet),
             Format::DvbSub => crate::dvb::is_key(packet),
+            Format::Cea608Mp4
+            | Format::Cea708Mp4
+            | Format::H264Captions
+            | Format::HevcCaptions
+            | Format::Mpeg2Captions => false,
             _ => true,
         }
     }
