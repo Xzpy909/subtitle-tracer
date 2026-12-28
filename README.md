@@ -82,7 +82,8 @@ What is left out:
 - **Teletext:** Arabic letters, block graphics, blinking, and what newer
   televisions add (levels 2.5 and 3.5), such as other colors and letters that the
   program draws
-- **ARIB:** letters that the program draws (shown as 〓), pictures, blinking,
+- **ARIB:** letters that the program draws and 30 short signs for musicians, such as
+  (vn) for a violin (all shown as 〓), pictures, blinking,
   frames, outlines, highlighted text, text in Unicode, and texts for a time of
   day. Vertical text is marked as such, but written to ASS as horizontal, without
   its place. Readings are small texts of their own above the words.

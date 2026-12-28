@@ -354,6 +354,9 @@ fn arib_letters() {
     // The sets that a short code chooses.
     let cues = arib_cues(b"\x1c\x41\x41\x1d\x6e\x22\x7a\x89\xb1");
     assert_eq!(texts(&cues), ["ア。1"]);
+    // Symbols of television, the last of which has no letter in Unicode.
+    let cues = arib_cues(b"\x1c\x41\x41\x7a\x56\x7c\x3a\x7c\x3f\x7c\x58");
+    assert_eq!(texts(&cues), ["🈑氏新〓"]);
     // A dark box, then a red one, a line, and a letter that comes three times.
     let cues = arib_cues(b"\x1c\x41\x41\x90\x20\x44\x90\x51\xa4\x90\x52\x9a\x98\x43\xa2");
     assert_eq!(texts(&cues), ["いあああ"]);
