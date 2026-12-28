@@ -196,3 +196,8 @@ cargo test --profile fuzz --test fuzz -- --ignored --nocapture
 ## License
 
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), as you prefer.
+
+If you pass on subtitle-tracer or a program that contains it, please give credit:
+keep the copyright line and the text of the license that you chose. With the Apache
+License, [NOTICE](NOTICE) belongs to it too. The license of the Unicode data in
+NOTICE applies with both.
