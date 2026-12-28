@@ -1,0 +1,183 @@
+//! Compares with an installed FFmpeg:
+//!
+//! ```sh
+//! cargo test --test ffmpeg -- --ignored
+//! ```
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::{env, fs};
+
+use common::{Set, idx_and_sub, spu, sup};
+use subtitle_tracer::{Decoder, Item, Picture, TextFile, Track, read_sup, read_vobsub};
+
+fn folder(name: &str) -> PathBuf {
+    let folder = env::temp_dir().join(format!("subtitle-tracer-{name}-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn ffmpeg(arguments: &[&str]) -> Vec<u8> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-copyts"])
+        .args(arguments)
+        .output()
+        .expect("FFmpeg is not installed");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{errors}");
+    output.stdout
+}
+
+/// Times in hundredths of a second, and the text without any tags.
+fn cues_of_ffmpeg(path: &Path) -> Vec<(i64, i64, String)> {
+    let ass = ffmpeg(&["-i", path.to_str().unwrap(), "-f", "ass", "-"]);
+    let ass = String::from_utf8(ass).unwrap();
+    let time = |text: &str| {
+        let numbers = text
+            .split([':', '.'])
+            .map(|part| part.parse::<i64>().unwrap());
+        let numbers: Vec<i64> = numbers.collect();
+        ((numbers[0] * 60 + numbers[1]) * 60 + numbers[2]) * 100 + numbers[3]
+    };
+    let events = ass
+        .lines()
+        .filter_map(|line| line.strip_prefix("Dialogue: "));
+    events
+        .map(|event| {
+            let fields: Vec<&str> = event.splitn(10, ',').collect();
+            let mut text = String::new();
+            let mut rest = fields[9];
+            while let Some((before, after)) = rest.split_once('{') {
+                text.push_str(before);
+                rest = after.split_once('}').map_or("", |(_, rest)| rest);
+            }
+            text.push_str(rest);
+            let text = text.replace("\\N", "\n").replace("\\h", "\u{a0}");
+            (time(fields[1]), time(fields[2]), text.trim_end().to_owned())
+        })
+        .collect()
+}
+
+fn compare_text(name: &str, text: &str) {
+    let path = folder("text").join(name);
+    fs::write(&path, text).unwrap();
+    let file = TextFile::parse(text.as_bytes(), None).unwrap();
+    let hundredths = |time: i64| (time + 5_000_000) / 10_000_000;
+    let cues = file.cues.iter().map(|cue| {
+        let end = cue.end.unwrap();
+        (hundredths(cue.start), hundredths(end), cue.plain_text())
+    });
+    assert_eq!(cues.collect::<Vec<_>>(), cues_of_ffmpeg(&path), "{name}");
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn text() {
+    let srt = "1\n00:00:01,000 --> 00:00:02,500\n<i>Moonforge</i> & <b>Calypso</b>\n\n\
+               2\n00:00:03,000 --> 00:00:04,000 X1:1 X2:2 Y1:1 Y2:2\n\
+               {\\an8}Két sor\n<font color=\"#ff0000\">őű</font>\n\n\
+               3\n01:00:03,120 --> 01:00:04,450\n1 < 2\n\n\n\
+               17\n01:00:05,000 --> 01:00:06,000\nLast\n";
+    compare_text("a.srt", srt);
+    compare_text("windows.srt", &srt.replace('\n', "\r\n"));
+    let vtt = "WEBVTT\n\nNOTE nothing\n\n\
+               one\n00:01.000 --> 00:02.500 line:0 align:start\n<v Calypso>Hello <b>there</b>\n\n\
+               01:00:03.000 --> 01:00:04.000\nTwo &lt;lines&gt;\n&amp; more\n";
+    compare_text("a.vtt", vtt);
+}
+
+/// Draws the subtitles over a gray video with FFmpeg and here.
+fn compare_pictures(track: &Track, input: &Path, (width, height): (usize, usize), times: &[i64]) {
+    let mut decoder = Decoder::new(track.format, &track.config).unwrap();
+    for packet in &track.packets {
+        let _ = decoder.push(&packet.data, None, packet.start, packet.duration);
+    }
+    let mut pictures: Vec<Picture> = Vec::new();
+    while let Some(Item::Picture(picture)) = decoder.next_item() {
+        pictures.push(picture);
+    }
+    assert!(!pictures.is_empty());
+    let color = format!("color=c=0x646464:s={width}x{height}:r=10:d=6,format=gbrp");
+    let filter = "[0:v][1:s:LAST]overlay=format=gbrp,format=rgb24";
+    let last = if input.extension().is_some_and(|name| name == "idx") {
+        "1"
+    } else {
+        "0"
+    };
+    let filter = filter.replace("LAST", last);
+    let video = ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        &color,
+        "-i",
+        input.to_str().unwrap(),
+        "-filter_complex",
+        &filter,
+        "-f",
+        "rawvideo",
+        "-",
+    ]);
+    let size = width * height * 3;
+    for &time in times {
+        let mut frame = vec![100u8; size];
+        let shown = pictures
+            .iter()
+            .rfind(|picture| picture.start <= time * 100_000_000)
+            .filter(|picture| picture.end.is_none_or(|end| end > time * 100_000_000));
+        for part in shown.iter().flat_map(|picture| &picture.parts) {
+            for (i, pixel) in part.pixels.chunks(4).enumerate() {
+                let x = part.x as usize + i % part.width as usize;
+                let y = part.y as usize + i / part.width as usize;
+                for c in 0..3 {
+                    let below = &mut frame[(y * width + x) * 3 + c];
+                    let rest = 100 * (255 - u32::from(pixel[3])) / 255;
+                    *below = (u32::from(pixel[c]) + rest) as u8;
+                }
+            }
+        }
+        let expected = &video[time as usize * size..][..size];
+        let differs = |(a, b): (&u8, &u8)| a.abs_diff(*b) > 3;
+        let worst = frame.iter().zip(expected).position(differs);
+        if let Some(at) = worst {
+            let (pixel, c) = (at / 3, at % 3);
+            let (x, y) = (pixel % width, pixel / width);
+            panic!(
+                "{input:?} at {time}: {x},{y},{c}: {} {}",
+                frame[at], expected[at]
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn pictures() {
+    let folder = folder("pictures");
+    for (name, size) in [("hd.sup", (1920, 1080)), ("sd.sup", (720, 480))] {
+        let sets = [1, 2, 3].map(|seconds| Set {
+            size,
+            is_visible: seconds != 2,
+            ..Set::example(seconds)
+        });
+        let data = sup(&sets);
+        let path = folder.join(name);
+        fs::write(&path, &data).unwrap();
+        let track = read_sup(&data).unwrap();
+        let size = (size.0.into(), size.1.into());
+        compare_pictures(&track, &path, size, &[5, 15, 25, 35]);
+    }
+    let (idx, sub) = idx_and_sub(&spu());
+    fs::write(folder.join("a.idx"), &idx).unwrap();
+    fs::write(folder.join("a.sub"), &sub).unwrap();
+    let tracks = read_vobsub(idx.as_bytes(), &sub).unwrap();
+    // FFmpeg does not put together the first track, whose picture is split.
+    compare_pictures(
+        &tracks[1],
+        &folder.join("a.idx"),
+        (720, 480),
+        &[10, 22, 28, 35],
+    );
+}

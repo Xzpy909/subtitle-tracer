@@ -1,0 +1,54 @@
+//! Reading subtitle formats.
+//!
+//! Text comes out as [`Cue`]s, which [`AssWriter`] turns into events for
+//! ass-tracer or any other ASS renderer. Formats that consist of pictures come
+//! out as [`Picture`]s, ready to be laid over the video.
+//!
+//! - [`TextFile::parse`] reads a whole file of text subtitles.
+//! - [`Decoder`] reads the packets of a subtitle track in a video.
+//! - [`read_sup`] and [`read_vobsub`] take files with pictures apart into
+//!   packets for the decoder.
+//!
+//! All times are in nanoseconds.
+//!
+//! ```
+//! use subtitle_tracer::{AssWriter, TextFile};
+//!
+//! let file = TextFile::parse(b"1\n00:00:01,000 --> 00:00:02,500\n<i>Hello</i>\n", None)?;
+//! let cue = &file.cues[0];
+//! assert_eq!((cue.start, cue.end), (1_000_000_000, Some(2_500_000_000)));
+//! assert_eq!(cue.plain_text(), "Hello");
+//!
+//! let writer = AssWriter::new(1920, 1080);
+//! assert_eq!(writer.packet(cue, 0), r"0,0,Default,,0,0,0,,{\i1}Hello");
+//! # Ok::<(), subtitle_tracer::Error>(())
+//! ```
+
+mod ass;
+mod bytes;
+mod color;
+mod cue;
+mod decoder;
+mod encoding;
+mod error;
+mod file;
+mod format;
+mod markup;
+mod pgs;
+mod picture;
+mod srt;
+mod tx3g;
+mod vobsub;
+mod webvtt;
+
+pub use ass::AssWriter;
+pub use color::Color;
+pub use cue::{Align, Cue, Edge, Look, Place, Span, Writing};
+pub use decoder::{Decoder, Item};
+pub use encoding::Encoding;
+pub use error::{Error, Result};
+pub use file::{Packet, TextFile, Track, Warning, WarningKind};
+pub use format::Format;
+pub use pgs::read_sup;
+pub use picture::{Part, Picture};
+pub use vobsub::read_vobsub;
