@@ -126,10 +126,8 @@ fn stl_letters() {
     let mut data = stl_header(b'0', "00", "00000000");
     data.extend(blocks[0].bytes());
     // The file can be wrong about it.
-    let options = Options {
-        encoding: Some(Encoding::Iso8859_5),
-        ..Options::default()
-    };
+    let mut options = Options::default();
+    options.encoding = Some(Encoding::Iso8859_5);
     let file = TextFile::parse(&data, &options).unwrap();
     assert_eq!(texts(&file.cues), ["Мон"]);
 }

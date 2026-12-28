@@ -19,6 +19,7 @@ pub(crate) use video::{Codec, Video};
 /// One of the captions that a video or a track can have at the same time, for
 /// example for another language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Channel {
     /// CEA-608, from 1 to 4. They are called CC1 to CC4. Usually, 1 has the
     /// language of the video, and 3 another one.
@@ -38,6 +39,7 @@ pub enum Channel {
 /// All that a channel shows from some time on. It replaces what the same channel
 /// showed before.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Screen {
     /// When it appears, in nanoseconds.
     pub start: i64,

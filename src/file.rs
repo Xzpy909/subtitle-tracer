@@ -6,7 +6,17 @@ use crate::{
 };
 
 /// What a file with text does not tell about itself.
+///
+/// Later versions can have more fields, so start from the default:
+///
+/// ```
+/// use subtitle_tracer::Options;
+///
+/// let mut options = Options::default();
+/// options.frame_rate = Some(25.0);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Options {
     /// The character set if it is not Unicode, which is recognized. Without it,
     /// such a file is taken for a Western European one.
@@ -21,6 +31,7 @@ pub struct Options {
 
 /// A file with text subtitles.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TextFile {
     /// What kind of file it is.
     pub format: Format,
@@ -34,6 +45,7 @@ pub struct TextFile {
 
 /// Something in a file that could not be read. It was skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Warning {
     /// The line in the file, where 1 is the first. In EBU STL and TextST, it is the
     /// number of a block of text.
@@ -135,6 +147,7 @@ impl TextFile {
 
 /// A piece of a subtitle track.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Packet {
     /// When it takes effect, in nanoseconds.
     pub start: i64,
@@ -147,6 +160,7 @@ pub struct Packet {
 /// A subtitle track from a file that has nothing else. It works like one from a
 /// video.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Track {
     /// What the packets contain.
     pub format: Format,

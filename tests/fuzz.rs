@@ -257,6 +257,7 @@ fn decode(format: Format, config: &[u8], packets: &[Vec<u8>], size: usize) {
                         assert_eq!(part.pixels.len(), size);
                     }
                 }
+                _ => panic!("another kind of item"),
             }
         }
     }
@@ -273,11 +274,9 @@ fn round(seed: u64) {
         }
         decode(format, &config, &packets, random.below(1000));
     }
-    let options = Options {
-        encoding: Some(Encoding::Windows1250),
-        frame_rate: Some(25.0),
-        channel: None,
-    };
+    let mut options = Options::default();
+    options.encoding = Some(Encoding::Windows1250);
+    options.frame_rate = Some(25.0);
     let others = samples::ALL.iter().chain(&samples::xml::ALL);
     let others = others.map(|sample| sample.1);
     let (scc, mcc) = (scc(), mcc());

@@ -3,6 +3,7 @@
 /// What is on the screen from some moment on. It replaces the picture before
 /// it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Picture {
     /// When it appears, in nanoseconds.
     pub start: i64,
@@ -19,6 +20,7 @@ pub struct Picture {
 
 /// A rectangle of a [`Picture`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Part {
     /// Distance from the left.
     pub x: u32,
