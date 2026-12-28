@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
+use common::captions::{ERASE, groups, mcc, message, pop_on, scc};
 use common::{Set, dvb_segment, dvb_set, idx_and_sub, spu, sup};
 use subtitle_tracer::{
     Cue, Decoder, Format, Item, Options, Packet, Picture, TextFile, Track, read_sup,
@@ -330,16 +331,19 @@ fn pictures() {
     );
 }
 
-/// A Matroska file with one subtitle track.
+/// A Matroska file with one track, for subtitles or a video of 128 × 96.
 fn matroska(codec: &str, config: &[u8], packets: &[Packet]) -> Vec<u8> {
     let element = |id: &[u8], contents: &[u8]| {
         let size = (contents.len() as u64 | 1 << 56).to_be_bytes();
         [id, &size, contents].concat()
     };
+    let size = [element(&[0xb0], &[128]), element(&[0xba], &[96])];
+    let is_video = codec.starts_with('V');
     let track = [
         element(&[0xd7], &[1]),
         element(&[0x73, 0xc5], &[1]),
-        element(&[0x83], &[17]),
+        element(&[0x83], &[if is_video { 1 } else { 17 }]),
+        element(&[0xe0], &size.concat()),
         element(&[0x86], codec.as_bytes()),
         element(&[0x63, 0xa2], config),
     ];
@@ -426,4 +430,175 @@ fn xsub() {
         packets,
     };
     compare_pictures(&track, &path, (720, 480), &[10, 22, 28, 35]);
+}
+
+/// Without the time, because FFmpeg does not take into account that pictures of
+/// American television last a bit longer.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn scc_file() {
+    let path = folder("scc").join("a.scc");
+    fs::write(&path, scc()).unwrap();
+    let file = TextFile::parse(scc().as_bytes(), &Options::default()).unwrap();
+    let ours: Vec<_> = file.cues.iter().map(Cue::plain_text).collect();
+    let theirs = cues_of_ffmpeg(&path).into_iter();
+    let theirs: Vec<_> = theirs.map(|cue| cue.2.trim_start().to_owned()).collect();
+    assert_eq!(ours, theirs);
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn mcc_file() {
+    let path = folder("mcc").join("a.mcc");
+    fs::write(&path, mcc()).unwrap();
+    let file = TextFile::parse(mcc().as_bytes(), &Options::default()).unwrap();
+    let ours = file.cues.iter().map(|cue| {
+        let hundredths = |time: i64| (time + 5_000_000) / 10_000_000;
+        (
+            hundredths(cue.start),
+            hundredths(cue.end.unwrap()),
+            cue.plain_text(),
+        )
+    });
+    assert_eq!(ours.collect::<Vec<_>>(), cues_of_ffmpeg(&path));
+}
+
+/// Splits a video where pictures begin.
+fn split_video(data: &[u8], is_start: fn(&[u8]) -> bool) -> Vec<Vec<u8>> {
+    let mut starts: Vec<_> = (0..data.len())
+        .filter(|&at| is_start(&data[at..]))
+        .collect();
+    // What is before the first picture belongs to it.
+    starts[0] = 0;
+    starts.push(data.len());
+    starts
+        .windows(2)
+        .map(|part| data[part[0]..part[1]].to_vec())
+        .collect()
+}
+
+/// Captions in videos with pictures that are not stored in the order in which
+/// they are shown.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn captions_in_videos() {
+    let mut pairs = pop_on(&[(13, 0, "Moonforge"), (14, 4, "is open")]);
+    pairs.extend([[0, 0]; 20]);
+    pairs.push(ERASE);
+    pairs.extend(pop_on(&[(14, 0, "again")]));
+    pairs.extend([[0, 0]; 20]);
+    pairs.push(ERASE);
+    let folder = folder("captions");
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let path = |name: &str| folder.join(name).to_str().unwrap().to_owned();
+    let is_unit = |data: &[u8]| data.starts_with(&[0, 0, 1, 9]);
+    // The first slice of a picture.
+    let is_hevc_unit = |data: &[u8]| matches!(data, [0, 0, 1, kind, _, flags, ..] if kind >> 1 & 63 < 32 && flags & 0x80 != 0);
+    let is_picture = |data: &[u8]| data.starts_with(&[0, 0, 1, 0]);
+    let x264 = "-c:v libx264 -bf 3 -b_strategy 0 -aud 1";
+    let x265 = "-c:v libx265 -x265-params bframes=3:b-adapt=0:log-level=none";
+    type IsStart = fn(&[u8]) -> bool;
+    let cases: [(Format, &str, &str, &str, IsStart); 3] = [
+        (
+            Format::H264Captions,
+            "h264",
+            "V_MPEG4/ISO/AVC",
+            x264,
+            is_unit,
+        ),
+        (
+            Format::HevcCaptions,
+            "hevc",
+            "V_MPEGH/ISO/HEVC",
+            x265,
+            is_hevc_unit,
+        ),
+        (
+            Format::Mpeg2Captions,
+            "m2v",
+            "V_MPEG2",
+            "-c:v mpeg2video -bf 2",
+            is_picture,
+        ),
+    ];
+    for (format, name, id, codec, is_start) in cases {
+        let (file, raw) = (path(&format!("{name}.mkv")), path(&format!("raw.{name}")));
+        let source = "testsrc2=s=128x96:r=30000/1001:d=4";
+        let mut arguments = vec!["-f", "lavfi", "-i", source, "-pix_fmt", "yuv420p"];
+        arguments.extend(codec.split(' '));
+        arguments.push(&file);
+        ffmpeg(&arguments);
+        ffmpeg(&["-i", &file, "-c", "copy", &raw]);
+        let times = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "packet=pts_time",
+                "-of",
+                "csv=p=0",
+                &file,
+            ])
+            .output()
+            .unwrap();
+        let times = String::from_utf8(times.stdout).unwrap();
+        let times = times.lines().map(|time| time.parse::<f64>().unwrap());
+        let times: Vec<_> = times.map(|time| (time * 1e9) as i64).collect();
+        assert!(!times.is_sorted());
+        let first = *times.iter().min().unwrap();
+        let mut packets = Vec::new();
+        let mut decoder = Decoder::new(format, b"").unwrap();
+        let data = fs::read(&raw).unwrap();
+        let all = split_video(&data, is_start);
+        assert_eq!(all.len(), times.len());
+        for (picture, time) in all.iter().zip(times) {
+            let at = ((time - first) as f64 * 30.0 / 1.001e9).round() as usize;
+            let groups = groups(&[*pairs.get(at).unwrap_or(&[0, 0])]);
+            let new = match format {
+                Format::H264Captions => [&[0, 0, 0, 1, 6][..], &message(&groups)].concat(),
+                Format::HevcCaptions => [&[0, 0, 0, 1, 78, 1][..], &message(&groups)].concat(),
+                _ => {
+                    let head = b"\0\0\x01\xb2GA94\x03\x41\xff";
+                    [&head[..], &groups, &[255]].concat()
+                }
+            };
+            // In front of the first part with pixels.
+            let slice = picture.windows(4).position(|code| {
+                code[..3] == [0, 0, 1]
+                    && match format {
+                        Format::H264Captions => matches!(code[3] & 31, 1..=5),
+                        Format::HevcCaptions => code[3] >> 1 & 63 < 32,
+                        _ => code[3] == 1,
+                    }
+            });
+            let mut slice = slice.unwrap();
+            // The code can have a zero more.
+            if picture[..slice].ends_with(&[0]) {
+                slice -= 1;
+            }
+            let picture = [&picture[..slice], &new, &picture[slice..]].concat();
+            decoder.push(&picture, None, time - first, None).unwrap();
+            packets.push(Packet {
+                start: time - first,
+                duration: None,
+                data: picture,
+            });
+        }
+        decoder.finish();
+        let mut ours: Vec<(i64, String)> = Vec::new();
+        while let Some(Item::Screen(screen)) = decoder.next_item() {
+            let text: Vec<_> = screen.cues.iter().map(Cue::plain_text).collect();
+            let text = text.concat().replace('\u{a0}', " ");
+            if !text.is_empty() {
+                ours.push(((screen.start + 5_000_000) / 10_000_000, words(&text)));
+            }
+        }
+        let (file, ass) = (path("captions.mkv"), path("captions.ass"));
+        fs::write(&file, matroska(id, b"", &packets)).unwrap();
+        let input = format!("movie={file}[out0+subcc]");
+        ffmpeg(&["-f", "lavfi", "-i", &input, "-map", "0:s", &ass]);
+        let theirs = cues_of_ffmpeg(Path::new(&ass)).into_iter();
+        let theirs: Vec<_> = theirs.map(|cue| (cue.0, words(&cue.2))).collect();
+        assert_eq!(ours, theirs, "{name}");
+    }
 }

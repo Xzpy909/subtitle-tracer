@@ -1,3 +1,4 @@
+use crate::captions::{self, Channel};
 use crate::files::{self, Input};
 use crate::{
     Cue, Encoding, Error, Format, Result, dcsubtitle, encoding, srt, ttml, usf, webvtt, xml,
@@ -12,6 +13,9 @@ pub struct Options {
     /// Pictures per second of the video. Some formats count in pictures. Without
     /// it, 23.976 is used unless the file has it.
     pub frame_rate: Option<f64>,
+    /// Which captions to read from an SCC or MCC file. Without it, the first ones
+    /// in [`TextFile::channels`] are read. Others often have the same text.
+    pub channel: Option<Channel>,
 }
 
 /// A file with text subtitles.
@@ -21,6 +25,8 @@ pub struct TextFile {
     pub format: Format,
     /// The subtitles, in the order of their start.
     pub cues: Vec<Cue>,
+    /// The channels that have text, in an SCC or MCC file.
+    pub channels: Vec<Channel>,
     /// What could not be read.
     pub warnings: Vec<Warning>,
 }
@@ -72,12 +78,25 @@ impl TextFile {
                 kind: WarningKind::Encoding,
             });
         }
+        let mut channels = Vec::new();
         let mut cues = match format {
             Format::Srt => srt::parse(&text, &mut warnings),
             Format::WebVtt => webvtt::parse(&text, &mut warnings),
             Format::Ttml => ttml::parse(&text, options.into(), &mut warnings),
             Format::DcSubtitle => dcsubtitle::parse(&text, &mut warnings),
             Format::Usf => usf::parse(&text, &mut warnings),
+            Format::Scc | Format::Mcc => {
+                let read = if format == Format::Scc {
+                    captions::scc
+                } else {
+                    captions::mcc
+                };
+                let all = read(&text, &mut warnings);
+                channels = all.keys().copied().collect();
+                let wanted = options.channel.or(channels.first().copied());
+                let cues = all.into_iter().find(|entry| Some(entry.0) == wanted);
+                cues.map(|entry| entry.1).unwrap_or_default()
+            }
             _ => {
                 let mut input = Input {
                     text: &text,
@@ -93,6 +112,7 @@ impl TextFile {
         Ok(TextFile {
             format,
             cues,
+            channels,
             warnings,
         })
     }

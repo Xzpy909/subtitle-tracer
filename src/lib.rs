@@ -2,7 +2,9 @@
 //!
 //! Text comes out as [`Cue`]s, which [`AssWriter`] turns into events for
 //! ass-tracer or any other ASS renderer. Formats that consist of pictures come
-//! out as [`Picture`]s, ready to be laid over the video.
+//! out as [`Picture`]s, ready to be laid over the video. The captions of American
+//! television are text, but come as [`Screen`]s, because the end of a text is not
+//! known when it starts.
 //!
 //! - [`TextFile::parse`] reads a whole file of text subtitles.
 //! - [`Decoder`] reads the packets of a subtitle track in a video.
@@ -27,6 +29,7 @@
 
 mod ass;
 mod bytes;
+mod captions;
 mod color;
 mod cue;
 mod dcsubtitle;
@@ -54,6 +57,7 @@ mod xml;
 mod xsub;
 
 pub use ass::AssWriter;
+pub use captions::{Channel, Screen};
 pub use color::Color;
 pub use cue::{Align, Cue, Edge, Look, Place, Span, Writing};
 pub use decoder::{Decoder, Item};

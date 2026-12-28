@@ -14,6 +14,10 @@ mod samples;
 use std::time::{Duration, Instant};
 use std::{env, panic, thread};
 
+use common::captions::{
+    ERASE, NEW_LINE, PAINT_ON, address, distribution_packet, groups, mcc, message, odd, pop_on,
+    scc, service, window,
+};
 use common::{
     Set, cvd, dvb_segment, dvb_set, idx_and_sub, pgs_packet, picture_document, png, spu, sup, svcd,
     xsub,
@@ -102,6 +106,53 @@ fn samples() -> Vec<(Format, Vec<u8>, Vec<Vec<u8>>)> {
     attached.extend(png());
     let ttml = samples::xml::TTML.as_bytes().to_vec();
     let usf = samples::xml::USF;
+    let pairs = [
+        pop_on(&[(13, 4, "Moonforge"), (0, 28, "Calypso")]),
+        vec![ERASE, [0x14, 0x26], NEW_LINE, address(3, 0), *b"ab"],
+        vec![[0x11, 0x2f], [0x12, 0x21], [0x17, 0x23], [0x10, 0x25]],
+        vec![PAINT_ON, address(14, 8), *b"cd", [0x14, 0x21], [0x14, 0x24]],
+    ];
+    let pairs = pairs.concat();
+    let old: Vec<u8> = pairs.iter().copied().flat_map(odd).collect();
+    let window_codes = [
+        window(1, [105, 75], 7, 2, 8, 4),
+        b"Moonforge is\ropen\x08".to_vec(),
+        vec![0x90, 5, 0xc0, 0x91, 0x2a, 0x95, 0, 0x92, 1, 3, 0x10, 0x39],
+        vec![0x97, 0x20, 0, 0x6c, 0, 0x8d, 1, 0x88, 2, 0x8f],
+    ];
+    let services = window_codes.iter().enumerate();
+    let services: Vec<_> = services
+        .map(|(i, codes)| service(i as u8, 1, codes))
+        .collect();
+    let new = services.iter();
+    let new = new.map(|groups| boxed(b"ccdp", &distribution_packet(groups)));
+    let new = new.collect();
+    let contents: Vec<_> = pairs
+        .chunks(12)
+        .zip(services.iter().cycle())
+        .map(|(pairs, service)| [groups(pairs), service.clone()].concat())
+        .collect();
+    let in_unit = |start: &[u8], contents: Vec<u8>| [start, &contents].concat();
+    let units = contents.iter().flat_map(|groups| {
+        // One for each codec.
+        let first = in_unit(&[6], message(groups));
+        let other = in_unit(&[0, 0, 1, 78, 1], message(groups));
+        [in_unit(&[first.len() as u8], first), other]
+    });
+    let units: Vec<_> = units.collect();
+    let disc = in_unit(
+        b"\0\0\x01\xb2CC\x01\xf8\x9e",
+        groups(&pairs)
+            .chunks(3)
+            .flat_map(|group| [255, group[1], group[2]])
+            .collect(),
+    );
+    let mut user_data = vec![disc];
+    for groups in &contents {
+        let head = b"\0\0\x01\xb2GA94\x03";
+        let count = 0x40 | (groups.len() / 3) as u8;
+        user_data.push([&head[..], &[count, 255], groups].concat());
+    }
     vec![
         (Format::Ttml, vec![], vec![ttml.clone(), document, attached]),
         (Format::TtmlSmooth, vec![], vec![ttml]),
@@ -130,6 +181,11 @@ fn samples() -> Vec<(Format, Vec<u8>, Vec<Vec<u8>>)> {
         (Format::Xsub, b"DXSA".to_vec(), vec![xsub(true)]),
         (Format::Svcd, vec![], svcd().to_vec()),
         (Format::Cvd, vec![], cvd().to_vec()),
+        (Format::Cea608Mp4, vec![], vec![boxed(b"cdat", &old)]),
+        (Format::Cea708Mp4, vec![], new),
+        (Format::H264Captions, vec![1, 0, 0, 0, 0], units.clone()),
+        (Format::HevcCaptions, vec![], units),
+        (Format::Mpeg2Captions, vec![], user_data),
     ]
 }
 
@@ -141,9 +197,15 @@ fn decode(format: Format, config: &[u8], packets: &[Vec<u8>], size: usize) {
         format.is_key(packet);
         let _ = decoder.push(packet, Some(packet), i64::MAX - 5, Some(10));
         let _ = decoder.push(packet, None, 0, None);
+        decoder.finish();
         while let Some(item) = decoder.next_item() {
             match item {
                 Item::Text(cue) => drop(writer.packet(&cue, 0)),
+                Item::Screen(screen) => {
+                    for cue in &screen.cues {
+                        writer.packet(cue, 0);
+                    }
+                }
                 Item::Picture(picture) => {
                     for part in picture.parts {
                         let size = part.width as usize * part.height as usize * 4;
@@ -169,10 +231,12 @@ fn round(seed: u64) {
     let options = Options {
         encoding: Some(Encoding::Windows1250),
         frame_rate: Some(25.0),
+        channel: None,
     };
     let others = samples::ALL.iter().chain(&samples::xml::ALL);
     let others = others.map(|sample| sample.1);
-    for text in others.chain([SRT, VTT]) {
+    let (scc, mcc) = (scc(), mcc());
+    for text in others.chain([SRT, VTT, &scc, &mcc]) {
         let mut data = text.as_bytes().to_vec();
         random.damage(&mut data);
         if let Ok(file) = TextFile::parse(&data, &options) {
@@ -267,12 +331,36 @@ fn long_repetitions() {
     });
 }
 
+/// Files with text that changes with every byte.
+#[test]
+fn long_captions() {
+    let scc = (
+        "Scenarist_SCC V1.0",
+        ["9425 94ad 9470 cdef ", "94ad ", "9429 cdef "],
+    );
+    let mcc = ("File Format=MacCaption_MCC V1.0", ["GGG", "Q", "61022A"]);
+    for (head, pieces) in [scc, mcc] {
+        for piece in pieces {
+            let start = Instant::now();
+            let text = piece.repeat(500_000 / piece.len());
+            let text = format!("{head}\n00:00:01:00\t{text}");
+            let file = TextFile::parse(text.as_bytes(), &Options::default()).unwrap();
+            assert!(file.cues.len() < 100_000);
+            assert!(start.elapsed() < Duration::from_secs(10), "{piece:?}");
+        }
+    }
+}
+
 /// Every number in turn is as large as it can be.
 #[test]
 fn large_numbers() {
     let samples = samples::ALL.iter().chain(&samples::xml::ALL);
     let (index, data) = idx_and_sub(&spu());
-    for text in samples.map(|sample| sample.1).chain([SRT, VTT, &index]) {
+    let (scc, mcc) = (scc(), mcc());
+    for text in samples
+        .map(|sample| sample.1)
+        .chain([SRT, VTT, &index, &scc, &mcc])
+    {
         let is_digit = |at: usize| text.as_bytes()[at].is_ascii_digit();
         let starts = (1..text.len()).filter(|&at| is_digit(at) && !is_digit(at - 1));
         for start in starts {

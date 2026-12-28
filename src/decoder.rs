@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 
+use crate::captions::{Captions, Codec, Screen, Video};
 use crate::picture::Size;
 use crate::{
     Cue, Error, Format, Picture, Result, dvb, encoding, pgs, png, srt, ttml, tx3g, usf, vcd,
@@ -13,6 +14,8 @@ pub enum Item {
     Text(Cue),
     /// A picture, which replaces the one before.
     Picture(Picture),
+    /// Captions, which replace those before of the same channel.
+    Screen(Screen),
 }
 
 /// Reads the packets of a subtitle track.
@@ -49,6 +52,9 @@ enum Kind {
     Xsub(xsub::Decoder),
     Svcd(vcd::Svcd),
     Cvd(vcd::Cvd),
+    /// A track that has only captions.
+    Captions(Box<Captions>),
+    VideoCaptions(Video, Box<Captions>),
 }
 
 impl Decoder {
@@ -59,10 +65,12 @@ impl Decoder {
     /// | WebVTT, VobSub, USF, DVB | `CodecPrivate` of the Matroska track |
     /// | WebVTT in MP4 | Contents of the `vttC` box |
     /// | tx3g | Sample description without the box header and the 8 bytes that all descriptions start with |
+    /// | Captions in a video | `CodecPrivate` of the Matroska track, or contents of the `avcC` or `hvcC` box. Without it, the video is taken for one that has start codes |
     /// | XSUB | The four letters of the format in the AVI file, `DXSB` or `DXSA` |
     ///
     /// A damaged configuration is used as far as possible.
     pub fn new(format: Format, config: &[u8]) -> Result<Decoder> {
+        let video = |codec| Kind::VideoCaptions(Video::new(codec, config), Box::default());
         let kind = match format {
             Format::Srt => Kind::Srt,
             Format::WebVtt => Kind::WebVtt(webvtt::Header::parse(config)),
@@ -78,6 +86,10 @@ impl Decoder {
             Format::Xsub => Kind::Xsub(xsub::Decoder::new(config)),
             Format::Svcd => Kind::Svcd(vcd::Svcd::default()),
             Format::Cvd => Kind::Cvd(vcd::Cvd::default()),
+            Format::Cea608Mp4 | Format::Cea708Mp4 => Kind::Captions(Box::default()),
+            Format::H264Captions => video(Codec::H264),
+            Format::HevcCaptions => video(Codec::Hevc),
+            Format::Mpeg2Captions => video(Codec::Mpeg2),
             _ => return Err(Error::Unsupported("this format only exists as files")),
         };
         Ok(Decoder {
@@ -87,8 +99,9 @@ impl Decoder {
     }
 
     /// Tells the size of the track in an MP4 file, or else that of the video.
-    /// Only tx3g, TTML, XSUB, SVCD and CVD need it. Pictures of the last three
-    /// are taken for ones of a DVD, 720 × 576, without it.
+    /// Only tx3g, TTML, XSUB, SVCD, CVD and captions need it. Without it, pictures
+    /// of XSUB, SVCD and CVD are taken for ones of a DVD, 720 × 576, and captions
+    /// for those of a wide video.
     pub fn set_size(&mut self, width: u32, height: u32) {
         match &mut self.kind {
             Kind::Tx3g(decoder) => decoder.set_size(width, height),
@@ -96,6 +109,9 @@ impl Decoder {
             Kind::Xsub(decoder) => decoder.size = Size(width, height),
             Kind::Svcd(decoder) => decoder.size = Size(width, height),
             Kind::Cvd(decoder) => decoder.size = Size(width, height),
+            Kind::Captions(captions) | Kind::VideoCaptions(_, captions) => {
+                captions.set_size(width, height);
+            }
             _ => {}
         }
     }
@@ -105,6 +121,11 @@ impl Decoder {
     ///
     /// In SVCD and CVD, a picture can be spread over several packets, which all
     /// get the time of the first one.
+    ///
+    /// For captions in a video, give all packets of the video, in the order of the
+    /// file. Pictures are not always stored in the order in which they are shown,
+    /// so results can be up to 16 packets late, but much less if each packet comes
+    /// with its duration.
     ///
     /// After an error, go on with the next packet.
     pub fn push(
@@ -116,6 +137,7 @@ impl Decoder {
     ) -> Result<()> {
         let end = duration.map(|duration| start.saturating_add(duration.max(0)));
         let mut cues = Vec::new();
+        let mut screens = Vec::new();
         let result = match &mut self.kind {
             Kind::Srt => {
                 cues.push(srt::cue(&encoding::decode_packet(data)));
@@ -156,11 +178,26 @@ impl Decoder {
             Kind::Xsub(decoder) => decoder.decode(data, start, end, &mut self.items),
             Kind::Svcd(decoder) => decoder.decode(data, start, end, &mut self.items),
             Kind::Cvd(decoder) => decoder.decode(data, start, end, &mut self.items),
+            Kind::Captions(captions) => captions.read_mp4(data, start, duration, &mut screens),
+            Kind::VideoCaptions(video, captions) => {
+                video.read(data, start, end, captions, &mut screens);
+                Ok(())
+            }
         };
+        self.items.extend(screens.into_iter().map(Item::Screen));
         for cue in cues.into_iter().filter(|cue| !cue.is_empty()) {
             self.items.push_back(Item::Text(Cue { start, end, ..cue }));
         }
         result
+    }
+
+    /// Tells that the track has ended, which gives the last captions of a video.
+    pub fn finish(&mut self) {
+        if let Kind::VideoCaptions(video, captions) = &mut self.kind {
+            let mut screens = Vec::new();
+            video.finish(captions, &mut screens);
+            self.items.extend(screens.into_iter().map(Item::Screen));
+        }
     }
 
     /// Takes the next result, until there is none left.
@@ -176,6 +213,11 @@ impl Decoder {
             Kind::DvbSub(decoder) => decoder.reset(),
             Kind::Svcd(decoder) => decoder.reset(),
             Kind::Cvd(decoder) => decoder.reset(),
+            Kind::Captions(captions) => captions.reset(),
+            Kind::VideoCaptions(video, captions) => {
+                video.reset();
+                captions.reset();
+            }
             _ => {}
         }
     }

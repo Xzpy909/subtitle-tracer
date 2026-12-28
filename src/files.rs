@@ -97,7 +97,7 @@ fn piped(text: &str) -> Vec<Span> {
 }
 
 /// The longest time for text whose end is unknown: what it takes to read it.
-fn reading_time(cue: &Cue) -> i64 {
+pub(crate) fn reading_time(cue: &Cue) -> i64 {
     let count: usize = cue.text.iter().map(|span| span.text.chars().count()).sum();
     (2 * SECOND).saturating_add(count as i64 * SECOND / 12)
 }

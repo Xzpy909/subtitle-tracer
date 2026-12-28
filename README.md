@@ -18,6 +18,7 @@ of pictures become pictures to lay over the video.
 | TTML: DFXP, IMSC, EBU-TT, SMPTE-TT | `.ttml`, `.dfxp`, `.xml` | | `stpp`, `dfxp` |
 | DCSubtitle (cinema), Interop and SMPTE | `.xml` | | |
 | USF | `.usf` | Yes | |
+| CEA-608 and CEA-708 (American television) | `.scc`, `.mcc` | In the video | In the video, `c608`, `c708` |
 
 And these, which only exist as text files: MicroDVD, SubViewer 1 and 2, MPL2,
 TMPlayer, VPlayer, SAMI, RealText, JACOsub, PJS, MPSub, AQTitle, Spruce STL and
@@ -25,6 +26,9 @@ LRC. The format is recognized by what is in the file, not by its name.
 
 The packets of XSUB (DivX), SVCD and CVD can be read as well, but they are in AVI
 files and MPEG program streams, which need a reader of their own.
+
+Captions in the video are found in H.264, HEVC and MPEG-2, also in the way of
+DVDs.
 
 What is left out:
 
@@ -58,6 +62,13 @@ What is left out:
 - **USF:** karaoke, rotation, pictures, and outlines and shadows. Sizes in pixels
   are taken for those on a screen of 640 × 480. The way in which Matroska stores
   it is written down nowhere, so that part is a guess.
+- **CEA-608:** blinking, the text that is meant for a page without the video, and
+  data about the program
+- **CEA-708:** fonts, edges of letters, borders of windows, effects, blinking, and
+  letters above or below the line. A vertical window is marked as such, but
+  written to ASS as horizontal.
+- **Captions in the video:** other kinds of video, such as VC-1 and AV1, and the
+  old ways of cable television (SCTE-20) and ReplayTV
 
 ## Use
 
@@ -71,6 +82,8 @@ let options = Options {
     encoding: None,
     // For files that count in pictures of the video.
     frame_rate: Some(25.0),
+    // For SCC and MCC files, which can have several captions.
+    channel: None,
 };
 let file = TextFile::parse(&std::fs::read("Moonforge.srt")?, &options)?;
 let script = AssWriter::new(1920, 1080).script(&file.cues);
@@ -102,12 +115,22 @@ while let Some(item) = decoder.next_item() {
 }
 ```
 
+Captions are inside of the packets of the video.
+`Format::captions_in_matroska` and `captions_in_mp4` give the format for a
+decoder that takes all packets of the video. It gives an `Item::Screen` for each
+change, with all that one `Channel` shows until its next one. White text on black
+is not marked, so that the player can choose.
+
 After a seek, call `Decoder::reset` and go on from a packet for which
-`Format::is_key` is true.
+`Format::is_key` is true. Captions have no such packets. Start some seconds
+earlier for them.
 
 `read_sup`, `read_vobsub` and `read_ttml_pictures` turn files with pictures into
-the same kind of packets. For tx3g, TTML, XSUB, SVCD and CVD, `Decoder::set_size`
-tells the size of the track or video.
+the same kind of packets. For tx3g, TTML, XSUB, SVCD, CVD and captions,
+`Decoder::set_size` tells the size of the track or video.
+
+SCC and MCC files can have several captions. `TextFile::channels` lists them, and
+`Options::channel` chooses one.
 
 To turn a text file into ASS:
 
@@ -122,7 +145,7 @@ cargo run --example convert -- Moonforge.srt > Moonforge.ass
    RealText, JACOsub, PJS, MPSub, AQTitle, Spruce STL, LRC
 3. **XML** (done): TTML, IMSC, EBU-TT, SMPTE-TT, TTML in MP4, DCSubtitle, USF
 4. **Other pictures** (done): DVB, XSUB, SVCD, CVD
-5. **American captions:** CEA-608, CEA-708, SCC, MCC
+5. **American captions** (done): CEA-608, CEA-708, SCC, MCC
 6. **European and Japanese broadcast:** EBU STL, Teletext, ARIB
 7. **Blu-ray text:** HDMV TextST
 

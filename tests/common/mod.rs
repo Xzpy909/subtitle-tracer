@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod captions;
+
 /// What is shown from one moment on, in the format of Blu-ray discs.
 pub struct Set {
     pub seconds: u32,
