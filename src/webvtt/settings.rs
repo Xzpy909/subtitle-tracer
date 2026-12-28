@@ -46,12 +46,33 @@ pub(super) struct Region {
     viewport_anchor: (f64, f64),
 }
 
+/// Splits settings into names and values, of which neither can be empty.
+fn pairs(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let pairs = text
+        .split_ascii_whitespace()
+        .filter_map(|setting| setting.split_once(':'));
+    pairs.filter(|(name, value)| !name.is_empty() && !value.is_empty())
+}
+
+/// Reads digits, which can have a dot in between.
+fn number(text: &str) -> Option<f64> {
+    let is_number = text.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && !text.starts_with('.')
+        && !text.ends_with('.');
+    let value = text.parse::<f64>().ok().filter(|_| is_number)?;
+    value.is_finite().then_some(value)
+}
+
 fn percentage(text: &str) -> Option<f64> {
-    let number = text.strip_suffix('%')?;
-    let is_number = number.starts_with(|c: char| c.is_ascii_digit())
-        && number.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-    let value = number.parse::<f64>().ok().filter(|_| is_number)?;
+    let value = number(text.strip_suffix('%')?)?;
     (value <= 100.0).then_some(value / 100.0)
+}
+
+fn line_number(text: &str) -> Option<f64> {
+    match text.strip_prefix('-') {
+        Some(text) => number(text).map(|number| -number),
+        None => number(text),
+    }
 }
 
 impl<'a> Settings<'a> {
@@ -66,11 +87,9 @@ impl<'a> Settings<'a> {
             align: TextAlign::Center,
             region: "",
         };
-        for setting in text.split_ascii_whitespace() {
-            if let Some((name, value)) = setting.split_once(':') {
-                // One that makes no sense is left out.
-                let _ = settings.set(name, value);
-            }
+        for (name, value) in pairs(text) {
+            // One that makes no sense is left out.
+            let _ = settings.set(name, value);
         }
         settings
     }
@@ -98,7 +117,7 @@ impl<'a> Settings<'a> {
                 };
                 let line = match percentage(first) {
                     Some(part) => Line::Part(part),
-                    None => Line::Number(first.parse::<i32>().ok()?.into()),
+                    None => Line::Number(line_number(first)?),
                 };
                 self.line = Some(line);
                 self.line_align = align;
@@ -168,7 +187,9 @@ impl<'a> Settings<'a> {
         };
 
         let is_horizontal = self.writing == Writing::Horizontal;
-        let region = regions.iter().find(|region| region.id == self.region);
+        let region = regions
+            .iter()
+            .find(|region| !region.id.is_empty() && region.id == self.region);
         // These settings take a cue out of its region.
         let region = region.filter(|_| is_horizontal && self.line.is_none() && self.size == 1.0);
         if let Some(region) = region {
@@ -220,14 +241,14 @@ impl Region {
             let (x, y) = text.split_once(',')?;
             Some((percentage(x)?, percentage(y)?))
         };
-        let settings = lines.iter().flat_map(|line| line.split_ascii_whitespace());
-        for (name, value) in settings.filter_map(|setting| setting.split_once(':')) {
+        for (name, value) in lines.iter().flat_map(|line| pairs(line)) {
             match name {
                 "id" => region.id = value.to_owned(),
                 "width" => region.width = percentage(value).unwrap_or(region.width),
                 "lines" => {
-                    let lines = value.parse::<u16>().map(f64::from);
-                    region.lines = lines.unwrap_or(region.lines);
+                    let is_whole = value.bytes().all(|b| b.is_ascii_digit());
+                    let lines = number(value).filter(|_| is_whole);
+                    region.lines = lines.map_or(region.lines, |lines| lines.min(u32::MAX.into()));
                 }
                 "regionanchor" => region.anchor = pair(value).unwrap_or(region.anchor),
                 "viewportanchor" => {
@@ -270,7 +291,11 @@ mod tests {
         assert_eq!((last.edge, last.y), (Edge::Bottom, Some(1.0)));
         let part = place("line:40%,center");
         assert_eq!((part.edge, part.y), (Edge::Middle, Some(0.4)));
-        assert_eq!(place("line:5x").y, None);
+        assert_eq!(place("line:1.5").y, Some(1.5 * LINE));
+        assert_eq!(place("line:99999999999").y, Some(1.0 - LINE));
+        for text in ["5x", "1.", ".5", "1..5", "--1", "1e2", "101%", "-0%"] {
+            assert_eq!(place(&format!("line:{text}")).y, None, "{text}");
+        }
     }
 
     #[test]

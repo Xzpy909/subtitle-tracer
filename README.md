@@ -40,6 +40,8 @@ What is left out:
 - **WebVTT:** vertical text is marked as such, but written to ASS as horizontal.
   Readings of ruby text are put in parentheses. Scrolling, changes in the middle
   of a cue (`:past` and `:future`), and selectors for nested tags do nothing.
+  Names of characters that came after HTML 4, such as `&check;`, are left as they
+  are.
 - **tx3g:** karaoke, highlights, scrolling, blinking and links
 - **TextST:** outlines, the distance between lines, fonts from the disc, the other
   styles that viewers can choose, and the part of a colored area that is not

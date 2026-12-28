@@ -2,7 +2,7 @@
 //! formats need that are made like HTML.
 
 use crate::cue::{Align, Cue, Edge, Look, push, trim, trim_lines};
-use crate::webvtt::text::entity as any_entity;
+use crate::webvtt::entities::html_entity;
 use crate::{Color, Span};
 
 /// The size that ASS tags in SRT files refer to.
@@ -248,14 +248,11 @@ impl Flow {
         while let Some(mut character) = text[at..].chars().next() {
             let rest = &text[at..];
             at += character.len_utf8();
-            if character == '&' {
-                if let Some((found, length)) = any_entity(rest) {
-                    character = found;
-                    at += length - 1;
-                } else if rest.starts_with("&nbsp") {
-                    character = '\u{a0}';
-                    at += 4;
-                }
+            if character == '&'
+                && let Some((found, length)) = html_entity(rest)
+            {
+                character = found;
+                at += length - 1;
             }
             let is_space = matches!(character, ' ' | '\t' | '\r' | '\n');
             if is_space {

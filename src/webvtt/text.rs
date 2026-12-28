@@ -1,6 +1,7 @@
 //! The text of cues.
 
 use super::css::{Element, Rule};
+use super::entities::html_entity;
 use crate::Color;
 use crate::cue::{Look, Span, push};
 
@@ -35,7 +36,7 @@ pub(super) fn parse(text: &str, rules: &[Rule], id: &str) -> Vec<Span> {
         push(&mut spans, &rest[..at], &look);
         rest = &rest[at..];
         if rest.starts_with('&') {
-            let (character, length) = entity(rest).unwrap_or(('&', 1));
+            let (character, length) = html_entity(rest).unwrap_or(('&', 1));
             push(&mut spans, character.encode_utf8(&mut [0; 4]), &look);
             rest = &rest[length..];
             continue;
@@ -72,7 +73,8 @@ pub(super) fn parse(text: &str, rules: &[Rule], id: &str) -> Vec<Span> {
         }
     }
     push(&mut spans, rest, &look);
-    if open.last().is_some_and(|last| last.0 == "rt") {
+    // A reading can stay open because of another tag in it.
+    for _ in open.iter().filter(|tag| tag.0 == "rt") {
         push(&mut spans, ")", &look);
     }
     spans
@@ -112,7 +114,7 @@ fn restyle(element: &Element, rules: &[Rule], look: &mut Look) {
     }
 }
 
-/// Reads a character reference, and tells its length.
+/// Reads a character reference that XML has too, and tells its length.
 pub(crate) fn entity(text: &str) -> Option<(char, usize)> {
     let end = text.bytes().take(12).position(|byte| byte == b';')?;
     let name = &text[1..end];
@@ -178,5 +180,7 @@ mod tests {
             plain("<ruby>月<rt>つき</rt>火<rt>ひ</ruby>"),
             "月(つき)火(ひ)"
         );
+        assert_eq!(plain("<ruby>月<rt><b>つき</rt></ruby>"), "月(つき)");
+        assert_eq!(plain("caf&eacute; &copy &hellip;"), "café © …");
     }
 }

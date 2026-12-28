@@ -4,6 +4,7 @@
 //! Format".
 
 mod css;
+pub(crate) mod entities;
 mod settings;
 pub(crate) mod text;
 
@@ -52,9 +53,10 @@ fn blocks(text: &str) -> Vec<Block<'_>> {
 }
 
 pub(crate) fn parse(text: &str, warnings: &mut Vec<Warning>) -> Vec<Cue> {
+    let text = text.replace('\0', "\u{fffd}");
     let mut header = Header::default();
     let mut cues = Vec::new();
-    for (first, block) in blocks(text) {
+    for (first, block) in blocks(&text) {
         let Some(at) = block.iter().position(|line| line.contains("-->")) else {
             let is_known = first == 0 || header.read_block(&block);
             if !is_known && !block[0].starts_with("NOTE") {
@@ -72,9 +74,9 @@ pub(crate) fn parse(text: &str, warnings: &mut Vec<Warning>) -> Vec<Cue> {
             });
             continue;
         };
-        let id = at.checked_sub(1).map_or("", |at| block[at]);
-        // In the first block that is the line that says WEBVTT.
-        let id = if first == 0 && at == 1 { "" } else { id };
+        // Only a single line can be the identifier. The first block starts with the
+        // line that says WEBVTT.
+        let id = if first > 0 && at == 1 { block[0] } else { "" };
         let mut cue = header.cue(&block[at + 1..].join("\n"), settings, id, start);
         cue.end = Some(end);
         if !cue.is_empty() {
@@ -185,10 +187,12 @@ fn lines_joined(text: &str) -> String {
 /// Reads the times of a cue. What follows are its settings.
 fn timing(line: &str) -> Option<(i64, i64, &str)> {
     let (start, rest) = line.split_once("-->")?;
-    let rest = rest.trim_start();
-    let end = rest.find([' ', '\t']).unwrap_or(rest.len());
+    let rest = rest.trim_ascii_start();
+    // The settings can follow without a space.
+    let is_time = |c: char| c.is_ascii_digit() || matches!(c, ':' | '.');
+    let end = rest.find(|c| !is_time(c)).unwrap_or(rest.len());
     let (end, settings) = rest.split_at(end);
-    Some((time(start.trim())?, time(end)?, settings))
+    Some((time(start.trim_ascii())?, time(end)?, settings))
 }
 
 /// Reads `hours:minutes:seconds.thousandths`, where the hours can be missing.
@@ -246,6 +250,31 @@ mod tests {
         let lines: Vec<_> = warnings.iter().map(|w| (w.line, w.kind)).collect();
         let expected = [(22, WarningKind::BadTime), (25, WarningKind::UnknownLine)];
         assert_eq!(lines, expected);
+    }
+
+    #[test]
+    fn unusual_files() {
+        let text = "WEBVTT\nKind: captions\n00:01.000 --> 00:02.000align:end\nOne\0\n\n\
+                    stray\nlines\n\u{c}00:02.000\u{c}-->\u{c}00:03.000\u{c}line:0\nTwo\n\n\
+                    00:03.000 -->\u{b}00:04.000\nThree\n";
+        let mut warnings = Vec::new();
+        let cues = parse(text, &mut warnings);
+        assert_eq!(cues.len(), 2);
+        assert_eq!((&cues[0].id, &cues[1].id), (&None, &None));
+        assert_eq!(cues[0].plain_text(), "One\u{fffd}");
+        assert_eq!(cues[0].place.align, Align::Right);
+        assert_eq!(cues[1].place.edge, Edge::Top);
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn regions_without_a_name() {
+        let text = "WEBVTT\n\nREGION\nwidth:10%\n\nREGION\nid:r\nid: x\nwidth:50%\nlines:70000\n\n\
+                    00:01.000 --> 00:02.000\nOne\n\n\
+                    00:02.000 --> 00:03.000 region:r region:\nTwo\n";
+        let cues = parse(text, &mut Vec::new());
+        assert_eq!(cues[0].place, crate::Place::default());
+        assert_eq!(cues[1].place.area, Some((0.0, 0.5)));
     }
 
     #[test]
