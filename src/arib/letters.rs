@@ -6,8 +6,13 @@ use std::sync::OnceLock;
 pub(super) const MISSING: char = '〓';
 
 /// JIS X 0208, and the symbols of television from row 85 on. Each line is a row
-/// with 94 letters. The symbols were taken from the table of aribb24.js (MIT
-/// license), and the others from the character set EUC-JP.
+/// with 94 letters.
+///
+/// The first 84 rows are those of the character set EUC-JP. The kanji of rows 85
+/// and 86 come from table 7-11 of ARIB STD-B24 (version 6.2-E1) and from the
+/// Unihan database, and the symbols of rows 90 to 94 from the proposal to put them
+/// into Unicode (ISO/IEC JTC1/SC2/WG2 N3469, L2/08-077R3). Some got another number
+/// in Unicode 5.2 than proposed, which their names in `UnicodeData.txt` tell.
 const KANJI: &str = include_str!("kanji.txt");
 
 const HIRAGANA: &str = "ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをん〓〓〓ゝゞー。「」、・";
