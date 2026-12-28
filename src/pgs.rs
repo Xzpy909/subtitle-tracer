@@ -60,7 +60,7 @@ struct Reference {
 }
 
 /// Goes through the segments of a packet: their types and contents.
-fn segments(data: &[u8]) -> impl Iterator<Item = Result<(u8, Bytes<'_>)>> {
+pub(crate) fn segments(data: &[u8]) -> impl Iterator<Item = Result<(u8, Bytes<'_>)>> {
     let mut data = Bytes(data);
     std::iter::from_fn(move || {
         if data.is_empty() {

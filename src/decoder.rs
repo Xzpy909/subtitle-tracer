@@ -3,8 +3,8 @@ use std::collections::VecDeque;
 use crate::captions::{Captions, Codec, Screen, Video};
 use crate::picture::Size;
 use crate::{
-    Cue, Error, Format, Picture, Result, arib, dvb, encoding, pgs, png, srt, teletext, ttml, tx3g,
-    usf, vcd, vobsub, webvtt, xsub,
+    Cue, Error, Format, Picture, Result, arib, dvb, encoding, pgs, png, srt, teletext, textst,
+    ttml, tx3g, usf, vcd, vobsub, webvtt, xsub,
 };
 
 /// What a [`Decoder`] gives.
@@ -47,6 +47,7 @@ enum Kind {
     TtmlPictures,
     Usf(usf::Styles),
     Pgs(pgs::Decoder),
+    TextSt(textst::Decoder),
     VobSub(vobsub::Decoder),
     DvbSub(dvb::Decoder),
     Xsub(xsub::Decoder),
@@ -64,7 +65,7 @@ impl Decoder {
     ///
     /// | | |
     /// |---|---|
-    /// | WebVTT, VobSub, USF, DVB | `CodecPrivate` of the Matroska track |
+    /// | WebVTT, VobSub, USF, DVB, TextST | `CodecPrivate` of the Matroska track |
     /// | WebVTT in MP4 | Contents of the `vttC` box |
     /// | tx3g | Sample description without the box header and the 8 bytes that all descriptions start with |
     /// | Captions in a video | `CodecPrivate` of the Matroska track, or contents of the `avcC` or `hvcC` box. Without it, the video is taken for one that has start codes |
@@ -84,6 +85,7 @@ impl Decoder {
             Format::TtmlPictures => Kind::TtmlPictures,
             Format::Usf => Kind::Usf(usf::Styles::parse(&encoding::decode_packet(config))),
             Format::Pgs => Kind::Pgs(pgs::Decoder::default()),
+            Format::TextSt => Kind::TextSt(textst::Decoder::new(config)),
             Format::VobSub => Kind::VobSub(vobsub::Decoder::new(config)),
             Format::DvbSub => Kind::DvbSub(dvb::Decoder::new(config)),
             Format::Xsub => Kind::Xsub(xsub::Decoder::new(config)),
@@ -104,12 +106,14 @@ impl Decoder {
     }
 
     /// Tells the size of the track in an MP4 file, or else that of the video.
-    /// Only tx3g, TTML, XSUB, SVCD, CVD and captions need it. Without it, pictures
+    /// Only tx3g, TTML, XSUB, SVCD, CVD, TextST and captions need it. Without it,
+    /// TextST is taken for that of a video with 1920 × 1080 pixels, pictures
     /// of XSUB, SVCD and CVD are taken for ones of a DVD, 720 × 576, and captions
     /// for those of a wide video.
     pub fn set_size(&mut self, width: u32, height: u32) {
         match &mut self.kind {
             Kind::Tx3g(decoder) => decoder.set_size(width, height),
+            Kind::TextSt(decoder) => decoder.set_size(width, height),
             Kind::Ttml(_, video) => video.size = Some((width, height)),
             Kind::Xsub(decoder) => decoder.size = Size(width, height),
             Kind::Svcd(decoder) => decoder.size = Size(width, height),
@@ -178,6 +182,12 @@ impl Decoder {
                 Ok(())
             }
             Kind::Pgs(decoder) => decoder.decode(data, start, end, &mut self.items),
+            Kind::TextSt(decoder) => {
+                let mut cues = Vec::new();
+                let result = decoder.decode(data, start, end, &mut cues);
+                self.items.extend(cues.into_iter().map(Item::Text));
+                result
+            }
             Kind::VobSub(decoder) => decoder.decode(data, start, end, &mut self.items),
             Kind::DvbSub(decoder) => decoder.decode(data, start, end, &mut self.items),
             Kind::Xsub(decoder) => decoder.decode(data, start, end, &mut self.items),

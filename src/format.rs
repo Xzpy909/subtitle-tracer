@@ -1,4 +1,4 @@
-use crate::{ebu_stl, encoding, files, srt, xml};
+use crate::{ebu_stl, encoding, files, srt, textst, xml};
 
 /// A subtitle format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,6 +58,8 @@ pub enum Format {
     Usf,
     /// Presentation graphics of Blu-ray discs, also in `.sup` files.
     Pgs,
+    /// Text subtitles of Blu-ray discs, also in `.textst` files.
+    TextSt,
     /// Subtitles of DVDs, also in pairs of `.idx` and `.sub` files.
     VobSub,
     /// Subtitles of European digital television.
@@ -105,6 +107,9 @@ impl Format {
         if ebu_stl::is_stl(data) {
             return Some(Format::EbuStl);
         }
+        if textst::is_file(data) {
+            return Some(Format::TextSt);
+        }
         let start = &data[..data.len().min(1 << 16)];
         let (text, _) = encoding::decode(start, None);
         if text.starts_with("WEBVTT") {
@@ -143,6 +148,7 @@ impl Format {
             }
             "S_TEXT/USF" => Format::Usf,
             "S_HDMV/PGS" => Format::Pgs,
+            "S_HDMV/TEXTST" => Format::TextSt,
             "S_VOBSUB" => Format::VobSub,
             "S_DVBSUB" => Format::DvbSub,
             "S_ARIBSUB" => Format::Arib,

@@ -51,6 +51,7 @@ mod png;
 mod scan;
 mod srt;
 mod teletext;
+mod textst;
 mod ttml;
 mod tx3g;
 mod usf;

@@ -13,6 +13,7 @@ of pictures become pictures to lay over the video.
 | WebVTT | `.vtt` | Yes | `wvtt` |
 | Timed text (tx3g) | | | Yes |
 | PGS (Blu-ray) | `.sup` | Yes | |
+| TextST (Blu-ray text) | `.textst` | Yes | |
 | VobSub (DVD) | `.idx` with `.sub` | Yes | |
 | DVB (television) | | Yes | |
 | TTML: DFXP, IMSC, EBU-TT, SMPTE-TT | `.ttml`, `.dfxp`, `.xml` | | `stpp`, `dfxp` |
@@ -40,6 +41,9 @@ What is left out:
   Readings of ruby text are put in parentheses. Scrolling, changes in the middle
   of a cue (`:past` and `:future`), and selectors for nested tags do nothing.
 - **tx3g:** karaoke, highlights, scrolling, blinking and links
+- **TextST:** outlines, the distance between lines, fonts from the disc, the other
+  styles that viewers can choose, and the part of a colored area that is not
+  behind text. Vertical text is marked as such, but written to ASS as horizontal.
 - **VobSub:** custom colors of the `.idx` file, color changes within a picture,
   and the larger pictures of HD DVD
 - **DVB:** objects that consist of characters, depth for 3D screens, and the
@@ -143,7 +147,7 @@ After a seek, call `Decoder::reset` and go on from a packet for which
 some seconds earlier for them.
 
 `read_sup`, `read_vobsub` and `read_ttml_pictures` turn files with pictures into
-the same kind of packets. For tx3g, TTML, XSUB, SVCD, CVD and captions,
+the same kind of packets. For tx3g, TTML, XSUB, SVCD, CVD, TextST and captions,
 `Decoder::set_size` tells the size of the track or video.
 
 SCC and MCC files can have several captions. `TextFile::channels` lists them, and
@@ -164,7 +168,7 @@ cargo run --example convert -- Moonforge.srt > Moonforge.ass
 4. **Other pictures** (done): DVB, XSUB, SVCD, CVD
 5. **American captions** (done): CEA-608, CEA-708, SCC, MCC
 6. **European and Japanese broadcast** (done): EBU STL, Teletext, ARIB
-7. **Blu-ray text:** HDMV TextST
+7. **Blu-ray text** (done): HDMV TextST
 
 ## Tests
 
