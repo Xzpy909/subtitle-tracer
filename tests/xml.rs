@@ -215,10 +215,8 @@ fn ttml_warnings() {
     ];
     assert_eq!(kinds, expected);
     assert_eq!(times(&file.cues)[1].1, 2333);
-    let options = Options {
-        frame_rate: Some(25.0),
-        ..Options::default()
-    };
+    let mut options = Options::default();
+    options.frame_rate = Some(25.0);
     let file = TextFile::parse(text.as_bytes(), &options).unwrap();
     assert_eq!((times(&file.cues)[1].1, file.warnings.len()), (2400, 2));
 }

@@ -513,10 +513,8 @@ fn seeking() {
 }
 
 fn parse(text: &str, channel: Option<Channel>) -> TextFile {
-    let options = Options {
-        channel,
-        ..Options::default()
-    };
+    let mut options = Options::default();
+    options.channel = channel;
     let file = TextFile::parse(text.as_bytes(), &options).unwrap();
     assert_eq!(file.warnings, []);
     file

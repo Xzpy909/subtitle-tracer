@@ -18,7 +18,7 @@ of pictures become pictures to lay over the video.
 | DVB (television) | | Yes | |
 | TTML: DFXP, IMSC, EBU-TT, SMPTE-TT | `.ttml`, `.dfxp`, `.xml` | | `stpp`, `dfxp` |
 | DCSubtitle (cinema), Interop and SMPTE | `.xml` | | |
-| USF | `.usf` | Yes | |
+| USF | `.usf` | Experimental | |
 | CEA-608 and CEA-708 (American television) | `.scc`, `.mcc` | In the video | In the video, `c608`, `c708` |
 | ARIB (television in Japan and Brazil) | | Yes | |
 | EBU STL (European television) | `.stl` | | |
@@ -33,6 +33,9 @@ reader of their own.
 
 Captions in the video are found in H.264, HEVC and MPEG-2, also in the way of
 DVDs.
+
+SVCD, CVD and USF in MKV are **experimental**. Parts of them are written down
+nowhere and are guesses, so what they give can change in any version.
 
 What is left out:
 
@@ -97,14 +100,11 @@ A file:
 ```rust
 use subtitle_tracer::{AssWriter, Options, TextFile};
 
-let options = Options {
-    // The character set, for files that are not Unicode.
-    encoding: None,
-    // For files that count in pictures of the video.
-    frame_rate: Some(25.0),
-    // For SCC and MCC files, which can have several captions.
-    channel: None,
-};
+// There is also `encoding`, for files that are not Unicode, and `channel`, for SCC
+// and MCC files, which can have several captions.
+let mut options = Options::default();
+// For files that count in pictures of the video.
+options.frame_rate = Some(25.0);
 let file = TextFile::parse(&std::fs::read("Moonforge.srt")?, &options)?;
 let script = AssWriter::new(1920, 1080).script(&file.cues);
 ```
@@ -131,6 +131,8 @@ while let Some(item) = decoder.next_item() {
         Item::Picture(picture) => {
             // Draw `picture.parts`. They replace the picture before.
         }
+        // Captions, see below, and what later versions add.
+        _ => {}
     }
 }
 ```
@@ -175,8 +177,11 @@ cargo run --example convert -- Moonforge.srt > Moonforge.ass
 
 ## Tests
 
-`cargo test` needs nothing but Rust. This compares text, times and pictures with
-an installed FFmpeg:
+`cargo test` needs nothing but Rust. GitHub runs it for each pull request, with the
+newest Rust and the oldest one that works, 1.88. It also runs the comparison with
+FFmpeg, but not the long test with damaged subtitles.
+
+This compares text, times and pictures with an installed FFmpeg:
 
 ```sh
 cargo test --test ffmpeg -- --ignored

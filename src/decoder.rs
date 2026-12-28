@@ -9,6 +9,7 @@ use crate::{
 
 /// What a [`Decoder`] gives.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Item {
     /// Text. Several can be visible at the same time.
     Text(Cue),

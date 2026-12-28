@@ -3,7 +3,24 @@
 use crate::Color;
 
 /// A piece of text that is shown for some time.
+///
+/// Later versions can have more fields. To make one, start from the default:
+///
+/// ```
+/// use subtitle_tracer::{AssWriter, Cue, Span};
+///
+/// let mut span = Span::default();
+/// span.text = "Hello".to_owned();
+/// span.look.italic = true;
+/// let mut cue = Cue::default();
+/// cue.end = Some(1_000_000_000);
+/// cue.text.push(span);
+///
+/// let writer = AssWriter::new(1920, 1080);
+/// assert_eq!(writer.packet(&cue, 0), r"0,0,Default,,0,0,0,,{\i1}Hello");
+/// ```
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Cue {
     /// When it appears, in nanoseconds.
     pub start: i64,
@@ -25,6 +42,7 @@ pub struct Cue {
 
 /// Text that looks the same.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Span {
     /// The characters, which can include line breaks.
     pub text: String,
@@ -34,6 +52,7 @@ pub struct Span {
 
 /// How text looks. What is `None` is up to the player.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Look {
     /// Whether it is bold.
     pub bold: bool,
@@ -56,6 +75,7 @@ pub struct Look {
 /// Where the text goes. Lengths are parts of the width or height of the video,
 /// from 0 to 1, and positions are measured from the top left.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Place {
     /// The side of its area that lines touch.
     pub align: Align,

@@ -117,10 +117,8 @@ fn other_text() {
     ];
     let mut differences = Vec::new();
     for (i, (format, text, _)) in samples::ALL.into_iter().enumerate() {
-        let options = Options {
-            frame_rate: Some(25.0),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.frame_rate = Some(25.0);
         // It takes the pictures of a second for hundredths.
         if format == Format::SpruceStl {
             continue;
@@ -241,10 +239,27 @@ fn png() {
     }
 }
 
+fn packet(start: i64, data: Vec<u8>) -> Packet {
+    let mut packet = Packet::default();
+    packet.start = start;
+    packet.data = data;
+    packet
+}
+
+fn compare_track(track: &Track, input: &Path, size: (usize, usize), times: &[i64]) {
+    let decoder = Decoder::new(track.format, &track.config).unwrap();
+    compare_pictures(decoder, &track.packets, input, size, times);
+}
+
 /// Draws the subtitles over a gray video with FFmpeg and here.
-fn compare_pictures(track: &Track, input: &Path, (width, height): (usize, usize), times: &[i64]) {
-    let mut decoder = Decoder::new(track.format, &track.config).unwrap();
-    for packet in &track.packets {
+fn compare_pictures(
+    mut decoder: Decoder,
+    packets: &[Packet],
+    input: &Path,
+    (width, height): (usize, usize),
+    times: &[i64],
+) {
+    for packet in packets {
         let _ = decoder.push(&packet.data, None, packet.start, packet.duration);
     }
     let mut pictures: Vec<Picture> = Vec::new();
@@ -320,14 +335,14 @@ fn pictures() {
         fs::write(&path, &data).unwrap();
         let track = read_sup(&data).unwrap();
         let size = (size.0.into(), size.1.into());
-        compare_pictures(&track, &path, size, &[5, 15, 25, 35]);
+        compare_track(&track, &path, size, &[5, 15, 25, 35]);
     }
     let (idx, sub) = idx_and_sub(&spu());
     fs::write(folder.join("a.idx"), &idx).unwrap();
     fs::write(folder.join("a.sub"), &sub).unwrap();
     let tracks = read_vobsub(idx.as_bytes(), &sub).unwrap();
     // FFmpeg does not put together the first track, whose picture is split.
-    compare_pictures(
+    compare_track(
         &tracks[1],
         &folder.join("a.idx"),
         (720, 480),
@@ -375,30 +390,21 @@ fn matroska(codec: &str, config: &[u8], packets: &[Packet]) -> Vec<u8> {
 #[ignore = "needs FFmpeg"]
 fn dvb() {
     let folder = folder("dvb");
-    let packet = |tenths: i64, data| Packet {
-        start: tenths * 100_000_000,
-        duration: None,
-        data,
-    };
     let clear = [dvb_segment(0x10, 1, &[5, 0x10]), dvb_segment(0x80, 1, &[])];
     // FFmpeg skips a page with the same version as the one before.
     let mut last = dvb_set(300);
     last[7] |= 0x20;
-    let track = Track {
-        format: Format::DvbSub,
-        config: vec![0, 1, 0, 1, 0x10],
-        language: None,
-        name: None,
-        packets: vec![
-            packet(10, dvb_set(40)),
-            packet(20, clear.concat()),
-            packet(30, last),
-        ],
-    };
+    let config = [0, 1, 0, 1, 0x10];
+    let packets = [
+        packet(1_000_000_000, dvb_set(40)),
+        packet(2_000_000_000, clear.concat()),
+        packet(3_000_000_000, last),
+    ];
     let path = folder.join("a.mkv");
-    let file = matroska("S_DVBSUB", &track.config, &track.packets);
+    let file = matroska("S_DVBSUB", &config, &packets);
     fs::write(&path, file).unwrap();
-    compare_pictures(&track, &path, (720, 576), &[5, 15, 25, 35]);
+    let decoder = Decoder::new(Format::DvbSub, &config).unwrap();
+    compare_pictures(decoder, &packets, &path, (720, 576), &[5, 15, 25, 35]);
 }
 
 /// FFmpeg makes the AVI file, too.
@@ -420,20 +426,11 @@ fn xsub() {
         let size = u32::from_le_bytes(file[at + 4..at + 8].try_into().unwrap());
         let data = file[at + 8..].get(..size as usize).unwrap_or_default();
         if data.starts_with(b"[") {
-            packets.push(Packet {
-                data: data.to_vec(),
-                ..Packet::default()
-            });
+            packets.push(packet(0, data.to_vec()));
         }
     }
-    let track = Track {
-        format: Format::Xsub,
-        config: b"DXSB".to_vec(),
-        language: None,
-        name: None,
-        packets,
-    };
-    compare_pictures(&track, &path, (720, 480), &[10, 22, 28, 35]);
+    let decoder = Decoder::new(Format::Xsub, b"DXSB").unwrap();
+    compare_pictures(decoder, &packets, &path, (720, 480), &[10, 22, 28, 35]);
 }
 
 /// Without the time, because FFmpeg does not take into account that pictures of
@@ -582,11 +579,7 @@ fn captions_in_videos() {
             }
             let picture = [&picture[..slice], &new, &picture[slice..]].concat();
             decoder.push(&picture, None, time - first, None).unwrap();
-            packets.push(Packet {
-                start: time - first,
-                duration: None,
-                data: picture,
-            });
+            packets.push(packet(time - first, picture));
         }
         decoder.finish();
         let mut ours: Vec<(i64, String)> = Vec::new();
@@ -685,11 +678,7 @@ fn teletext_pages() {
     ];
     let packets = (1..).zip(pages).map(|(second, rows)| {
         let lines = [vec![title(888, true, 0)], rows, vec![title(800, true, 0)]];
-        Packet {
-            start: second * 1_000_000_000,
-            duration: None,
-            data: teletext(&lines.concat()),
-        }
+        packet(second * 1_000_000_000, teletext(&lines.concat()))
     });
     let packets: Vec<_> = packets.collect();
     let mut decoder = Decoder::new(Format::Teletext, b"eng\x10\x88").unwrap();

@@ -6,14 +6,14 @@ use subtitle_tracer::{
     Align, Color, Cue, Decoder, Edge, Format, Look, Options, TextFile, WarningKind,
 };
 
-const AT_25: Options = Options {
-    encoding: None,
-    frame_rate: Some(25.0),
-    channel: None,
-};
+fn at(frame_rate: Option<f64>) -> Options {
+    let mut options = Options::default();
+    options.frame_rate = frame_rate;
+    options
+}
 
 fn read(text: &str) -> TextFile {
-    TextFile::parse(text.as_bytes(), &AT_25).unwrap()
+    TextFile::parse(text.as_bytes(), &at(Some(25.0))).unwrap()
 }
 
 fn sample(format: Format) -> Vec<Cue> {
@@ -83,7 +83,7 @@ fn unknown_frame_rate() {
     assert_eq!(file.cues[0].start, 1_001_000_000);
     assert_eq!(file.warnings[0].kind, WarningKind::FrameRate);
     let known = "{1}{1}24\n{24}{48}One\n";
-    let file = TextFile::parse(known.as_bytes(), &AT_25).unwrap();
+    let file = TextFile::parse(known.as_bytes(), &at(Some(25.0))).unwrap();
     assert_eq!(
         (file.cues[0].start, file.warnings.len()),
         (1_000_000_000, 0)
@@ -160,11 +160,11 @@ fn jacosub_text_without_directives() {
 #[test]
 fn spruce_with_other_rates() {
     let start = |text: &str, frame_rate| {
-        let options = Options {
-            frame_rate,
-            ..Options::default()
-        };
-        TextFile::parse(text.as_bytes(), &options).unwrap().cues[0].start / 1_000_000
+        TextFile::parse(text.as_bytes(), &at(frame_rate))
+            .unwrap()
+            .cues[0]
+            .start
+            / 1_000_000
     };
     assert_eq!(start("00:00:01:12 , 00:00:02:00 , a", Some(23.976)), 1500);
     assert_eq!(start("00:00:01:15 , 00:00:02:29 , a", None), 1500);
