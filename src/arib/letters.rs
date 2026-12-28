@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 pub(super) const MISSING: char = '〓';
 
 /// JIS X 0208, and the symbols of television from row 85 on. Each line is a row
-/// with 94 letters.
+/// with 94 letters. The symbols were taken from the table of aribb24.js (MIT
+/// license), and the others from the character set EUC-JP.
 const KANJI: &str = include_str!("kanji.txt");
 
 const HIRAGANA: &str = "ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをん〓〓〓ゝゞー。「」、・";
