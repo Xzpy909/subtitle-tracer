@@ -140,7 +140,8 @@ pub(crate) fn decode(data: &[u8]) -> Result<Png> {
     })
 }
 
-fn unfilter(filter: u8, line: &mut [u8], before: &[u8], distance: usize) -> Result<()> {
+/// Restores a row. `distance` is the number of bytes of a pixel.
+pub(crate) fn unfilter(filter: u8, line: &mut [u8], before: &[u8], distance: usize) -> Result<()> {
     for i in 0..line.len() {
         let above = before[i];
         let (left, corner) = match i.checked_sub(distance) {

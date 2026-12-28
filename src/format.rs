@@ -58,6 +58,14 @@ pub enum Format {
     Pgs,
     /// Subtitles of DVDs, also in pairs of `.idx` and `.sub` files.
     VobSub,
+    /// Subtitles of European digital television.
+    DvbSub,
+    /// The subtitles of DivX files (`DXSB`, `DXSA`).
+    Xsub,
+    /// Subtitles of Super Video CDs, also called OGT.
+    Svcd,
+    /// Subtitles of China Video Discs.
+    Cvd,
 }
 
 impl Format {
@@ -106,6 +114,7 @@ impl Format {
             "S_TEXT/USF" => Format::Usf,
             "S_HDMV/PGS" => Format::Pgs,
             "S_VOBSUB" => Format::VobSub,
+            "S_DVBSUB" => Format::DvbSub,
             _ => return None,
         })
     }
@@ -129,6 +138,7 @@ impl Format {
     pub fn is_key(self, packet: &[u8]) -> bool {
         match self {
             Format::Pgs => crate::pgs::is_key(packet),
+            Format::DvbSub => crate::dvb::is_key(packet),
             _ => true,
         }
     }

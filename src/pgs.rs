@@ -6,7 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::bytes::Bytes;
-use crate::picture::premultiply;
+use crate::picture::{Matrix, premultiply};
 use crate::{Error, Format, Item, Packet, Part, Picture, Result, Track};
 
 const PALETTE: u8 = 0x14;
@@ -322,19 +322,11 @@ fn run(data: &mut Bytes) -> Result<(u8, usize)> {
 /// Turns a palette into premultiplied RGBA. Small videos have the colors of
 /// standard television, and others those of HDTV.
 fn colors(palette: &Palette, height: u16) -> Palette {
-    let (kr, kb) = match height {
-        0..=576 => (0.299, 0.114),
-        _ => (0.2126, 0.0722),
+    let matrix = match height {
+        0..=576 => Matrix::Television,
+        _ => Matrix::Hd,
     };
-    let kg = 1.0 - kr - kb;
-    palette.map(|[y, cb, cr, alpha]| {
-        let y = (f64::from(y) - 16.0) / 219.0;
-        let cb = (f64::from(cb) - 128.0) / 112.0 * (1.0 - kb);
-        let cr = (f64::from(cr) - 128.0) / 112.0 * (1.0 - kr);
-        let byte = |value: f64| (value * 255.0).round().clamp(0.0, 255.0) as u8;
-        let g = y - (cb * kb + cr * kr) / kg;
-        premultiply([byte(y + cr), byte(g), byte(y + cb), alpha])
-    })
+    palette.map(|color| premultiply(matrix.rgba(color)))
 }
 
 /// Reads a `.sup` file. Each packet is what changes at one moment.

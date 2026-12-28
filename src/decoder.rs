@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
 
+use crate::picture::Size;
 use crate::{
-    Cue, Error, Format, Picture, Result, encoding, pgs, png, srt, ttml, tx3g, usf, vobsub, webvtt,
+    Cue, Error, Format, Picture, Result, dvb, encoding, pgs, png, srt, ttml, tx3g, usf, vcd,
+    vobsub, webvtt, xsub,
 };
 
 /// What a [`Decoder`] gives.
@@ -43,6 +45,10 @@ enum Kind {
     Usf(usf::Styles),
     Pgs(pgs::Decoder),
     VobSub(vobsub::Decoder),
+    DvbSub(dvb::Decoder),
+    Xsub(xsub::Decoder),
+    Svcd(vcd::Svcd),
+    Cvd(vcd::Cvd),
 }
 
 impl Decoder {
@@ -50,9 +56,10 @@ impl Decoder {
     ///
     /// | | |
     /// |---|---|
-    /// | WebVTT, VobSub, USF | `CodecPrivate` of the Matroska track |
+    /// | WebVTT, VobSub, USF, DVB | `CodecPrivate` of the Matroska track |
     /// | WebVTT in MP4 | Contents of the `vttC` box |
     /// | tx3g | Sample description without the box header and the 8 bytes that all descriptions start with |
+    /// | XSUB | The four letters of the format in the AVI file, `DXSB` or `DXSA` |
     ///
     /// A damaged configuration is used as far as possible.
     pub fn new(format: Format, config: &[u8]) -> Result<Decoder> {
@@ -67,6 +74,10 @@ impl Decoder {
             Format::Usf => Kind::Usf(usf::Styles::parse(&encoding::decode_packet(config))),
             Format::Pgs => Kind::Pgs(pgs::Decoder::default()),
             Format::VobSub => Kind::VobSub(vobsub::Decoder::new(config)),
+            Format::DvbSub => Kind::DvbSub(dvb::Decoder::new(config)),
+            Format::Xsub => Kind::Xsub(xsub::Decoder::new(config)),
+            Format::Svcd => Kind::Svcd(vcd::Svcd::default()),
+            Format::Cvd => Kind::Cvd(vcd::Cvd::default()),
             _ => return Err(Error::Unsupported("this format only exists as files")),
         };
         Ok(Decoder {
@@ -76,17 +87,24 @@ impl Decoder {
     }
 
     /// Tells the size of the track in an MP4 file, or else that of the video.
-    /// Only tx3g and TTML need it, for the size and place of their text.
+    /// Only tx3g, TTML, XSUB, SVCD and CVD need it. Pictures of the last three
+    /// are taken for ones of a DVD, 720 × 576, without it.
     pub fn set_size(&mut self, width: u32, height: u32) {
         match &mut self.kind {
             Kind::Tx3g(decoder) => decoder.set_size(width, height),
             Kind::Ttml(_, video) => video.size = Some((width, height)),
+            Kind::Xsub(decoder) => decoder.size = Size(width, height),
+            Kind::Svcd(decoder) => decoder.size = Size(width, height),
+            Kind::Cvd(decoder) => decoder.size = Size(width, height),
             _ => {}
         }
     }
 
     /// Reads a packet. Times are in nanoseconds. `addition` is the block
     /// addition with the ID 1 of a Matroska file, which WebVTT uses.
+    ///
+    /// In SVCD and CVD, a picture can be spread over several packets, which all
+    /// get the time of the first one.
     ///
     /// After an error, go on with the next packet.
     pub fn push(
@@ -134,6 +152,10 @@ impl Decoder {
             }
             Kind::Pgs(decoder) => decoder.decode(data, start, end, &mut self.items),
             Kind::VobSub(decoder) => decoder.decode(data, start, end, &mut self.items),
+            Kind::DvbSub(decoder) => decoder.decode(data, start, end, &mut self.items),
+            Kind::Xsub(decoder) => decoder.decode(data, start, end, &mut self.items),
+            Kind::Svcd(decoder) => decoder.decode(data, start, end, &mut self.items),
+            Kind::Cvd(decoder) => decoder.decode(data, start, end, &mut self.items),
         };
         for cue in cues.into_iter().filter(|cue| !cue.is_empty()) {
             self.items.push_back(Item::Text(Cue { start, end, ..cue }));
@@ -149,8 +171,12 @@ impl Decoder {
     /// Forgets everything that came from earlier packets, for a seek.
     pub fn reset(&mut self) {
         self.items.clear();
-        if let Kind::Pgs(decoder) = &mut self.kind {
-            *decoder = pgs::Decoder::default();
+        match &mut self.kind {
+            Kind::Pgs(decoder) => *decoder = pgs::Decoder::default(),
+            Kind::DvbSub(decoder) => decoder.reset(),
+            Kind::Svcd(decoder) => decoder.reset(),
+            Kind::Cvd(decoder) => decoder.reset(),
+            _ => {}
         }
     }
 }

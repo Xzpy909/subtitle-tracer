@@ -14,7 +14,10 @@ mod samples;
 use std::time::{Duration, Instant};
 use std::{env, panic, thread};
 
-use common::{Set, idx_and_sub, pgs_packet, picture_document, png, spu, sup};
+use common::{
+    Set, cvd, dvb_segment, dvb_set, idx_and_sub, pgs_packet, picture_document, png, spu, sup, svcd,
+    xsub,
+};
 use subtitle_tracer::{
     AssWriter, Decoder, Encoding, Format, Item, Options, TextFile, read_sup, read_ttml_pictures,
     read_vobsub,
@@ -119,6 +122,14 @@ fn samples() -> Vec<(Format, Vec<u8>, Vec<Vec<u8>>)> {
         (Format::Tx3g, entry, vec![timed]),
         (Format::Pgs, vec![], graphics),
         (Format::VobSub, idx.into_bytes(), vec![spu()]),
+        (
+            Format::DvbSub,
+            vec![0, 1, 0, 1, 0x10],
+            vec![dvb_set(700), dvb_set(1)],
+        ),
+        (Format::Xsub, b"DXSA".to_vec(), vec![xsub(true)]),
+        (Format::Svcd, vec![], svcd().to_vec()),
+        (Format::Cvd, vec![], cvd().to_vec()),
     ]
 }
 
@@ -308,4 +319,37 @@ fn too_complex() {
             });
         }
     });
+}
+
+/// Packets that ask for far more pixels than a video has.
+#[test]
+fn too_many_pixels() {
+    let region = |id: u8, size: u16| {
+        let [a, b] = size.to_be_bytes();
+        let start = vec![id, 8, a, b, a, b, 3 << 2, 0, 0, 0];
+        // The same object everywhere.
+        let objects = [0, 1, 0, 0, 0, 0].repeat(9000);
+        dvb_segment(0x11, 1, &[start, objects].concat())
+    };
+    let page = |id: u8| [id, 0, 0, 0, 0, 0].repeat(9000);
+    let page = dvb_segment(0x10, 1, &[vec![5, 8], page(1)].concat());
+    let row = [0x12, 0, 255, 1, 0, 0, 0xf0].repeat(4000);
+    let length = (row.len() as u16).to_be_bytes();
+    let object = [&[0, 1, 0], &length[..], &[0, 0], &row].concat();
+    let object = dvb_segment(0x13, 1, &object);
+    let end = dvb_segment(0x80, 1, &[]);
+    let regions: Vec<u8> = (0..=255).flat_map(|id| region(id, 4000)).collect();
+    let small: Vec<u8> = (0..=255).flat_map(|id| region(id, 200)).collect();
+    let packets = [
+        [&page[..], &regions, &object, &end].concat(),
+        [&page[..], &small, &object.repeat(200), &end.repeat(1000)].concat(),
+        [&page[..], &region(1, 4000).repeat(100)].concat(),
+        [&page[..], &region(1, 4000), &end.repeat(10_000)].concat(),
+    ];
+    for packet in packets {
+        let start = Instant::now();
+        let mut decoder = Decoder::new(Format::DvbSub, b"").unwrap();
+        assert!(decoder.push(&packet, None, 0, None).is_err());
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
 }
