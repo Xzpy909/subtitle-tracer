@@ -1,0 +1,101 @@
+use crate::{encoding, srt};
+
+/// A subtitle format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Format {
+    /// SubRip, the most common kind of text files.
+    Srt,
+    /// WebVTT, as a file or in a Matroska or WebM file.
+    WebVtt,
+    /// WebVTT in the old way of WebM files, which FFmpeg still writes.
+    WebVttWebm,
+    /// WebVTT in the way of MP4 files (`wvtt`).
+    WebVttMp4,
+    /// The timed text of MP4 and MOV files.
+    Tx3g,
+    /// Presentation graphics of Blu-ray discs, also in `.sup` files.
+    Pgs,
+    /// Subtitles of DVDs, also in pairs of `.idx` and `.sub` files.
+    VobSub,
+}
+
+impl Format {
+    /// Recognizes the format of a file from its contents. The start of the file
+    /// is enough.
+    ///
+    /// The name of a file is not reliable, because several formats share the
+    /// extension `.sub`.
+    pub fn detect(data: &[u8]) -> Option<Format> {
+        if data.starts_with(b"PG") && matches!(data.get(10), Some(0x14..=0x17 | 0x80)) {
+            return Some(Format::Pgs);
+        }
+        if data.starts_with(&[0, 0, 1, 0xba]) {
+            return Some(Format::VobSub);
+        }
+        let start = &data[..data.len().min(1 << 16)];
+        let (text, _) = encoding::decode(start, None);
+        if text.starts_with("WEBVTT") {
+            return Some(Format::WebVtt);
+        }
+        let is_index =
+            |line: &str| line.starts_with("# VobSub index file") || line.starts_with("timestamp:");
+        if text.lines().any(is_index) {
+            return Some(Format::VobSub);
+        }
+        srt::is_srt(&text).then_some(Format::Srt)
+    }
+
+    /// The format of a Matroska track with this codec ID.
+    pub fn from_matroska(codec_id: &str) -> Option<Format> {
+        Some(match codec_id {
+            "S_TEXT/UTF8" | "S_TEXT/ASCII" => Format::Srt,
+            "S_TEXT/WEBVTT" => Format::WebVtt,
+            "D_WEBVTT/SUBTITLES" | "D_WEBVTT/CAPTIONS" | "D_WEBVTT/DESCRIPTIONS" => {
+                Format::WebVttWebm
+            }
+            "S_HDMV/PGS" => Format::Pgs,
+            "S_VOBSUB" => Format::VobSub,
+            _ => return None,
+        })
+    }
+
+    /// The format of an MP4 track with this type of sample description.
+    pub fn from_mp4(kind: [u8; 4]) -> Option<Format> {
+        Some(match &kind {
+            b"tx3g" => Format::Tx3g,
+            b"wvtt" => Format::WebVttMp4,
+            _ => return None,
+        })
+    }
+
+    /// Whether everything on the screen can be known from this packet on. After
+    /// a seek, start with such a packet at or before the new position.
+    ///
+    /// Text packets stand for themselves, but one that starts earlier may still
+    /// be visible.
+    pub fn is_key(self, packet: &[u8]) -> bool {
+        match self {
+            Format::Pgs => crate::pgs::is_key(packet),
+            _ => true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects() {
+        let detect = |text: &str| Format::detect(text.as_bytes());
+        assert_eq!(detect("WEBVTT\n\n"), Some(Format::WebVtt));
+        assert_eq!(detect("\u{feff}WEBVTT - x"), Some(Format::WebVtt));
+        let srt = "\n1\n00:00:01,000 --> 00:00:02,000\nMoonforge\n";
+        assert_eq!(detect(srt), Some(Format::Srt));
+        assert_eq!(detect("# VobSub index file, v7\n"), Some(Format::VobSub));
+        assert_eq!(detect("{0}{25}MicroDVD"), None);
+        assert_eq!(detect(""), None);
+        assert_eq!(Format::detect(b"PG\0\0\0\0\0\0\0\0\x16"), Some(Format::Pgs));
+    }
+}
