@@ -5,13 +5,16 @@
 //! ```
 
 mod common;
+mod samples;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
 use common::{Set, idx_and_sub, spu, sup};
-use subtitle_tracer::{Decoder, Item, Picture, TextFile, Track, read_sup, read_vobsub};
+use subtitle_tracer::{
+    Decoder, Format, Item, Options, Picture, TextFile, Track, read_sup, read_vobsub,
+};
 
 fn folder(name: &str) -> PathBuf {
     let folder = env::temp_dir().join(format!("subtitle-tracer-{name}-{}", std::process::id()));
@@ -63,7 +66,7 @@ fn cues_of_ffmpeg(path: &Path) -> Vec<(i64, i64, String)> {
 fn compare_text(name: &str, text: &str) {
     let path = folder("text").join(name);
     fs::write(&path, text).unwrap();
-    let file = TextFile::parse(text.as_bytes(), None).unwrap();
+    let file = TextFile::parse(text.as_bytes(), &Options::default()).unwrap();
     let hundredths = |time: i64| (time + 5_000_000) / 10_000_000;
     let cues = file.cues.iter().map(|cue| {
         let end = cue.end.unwrap();
@@ -86,6 +89,67 @@ fn text() {
                one\n00:01.000 --> 00:02.500 line:0 align:start\n<v Calypso>Hello <b>there</b>\n\n\
                01:00:03.000 --> 01:00:04.000\nTwo &lt;lines&gt;\n&amp; more\n";
     compare_text("a.vtt", vtt);
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn other_text() {
+    // What FFmpeg reads wrongly or not at all.
+    let unsupported = [
+        // Unknown codes are left as they are, and hidden in ASS.
+        ("{125}{150}{unknown}\n", ""),
+        ("00:00:03,2=four\n", ""),
+        ("&amp;", "and"),
+        ("Made by nobody\n", ""),
+        ("{a {note}}", "{a note}"),
+        ("four~five", "four five"),
+        ("three \"four\"", "three"),
+        // It takes this for minus a half.
+        ("0.5 1\n", "1.5 1\n"),
+        ("<00:03.50>", ""),
+        ("<00:04.00>", ""),
+    ];
+    let mut differences = Vec::new();
+    for (i, (format, text, _)) in samples::ALL.into_iter().enumerate() {
+        let options = Options {
+            frame_rate: Some(25.0),
+            ..Options::default()
+        };
+        // It takes the pictures of a second for hundredths.
+        if format == Format::SpruceStl {
+            continue;
+        }
+        let path = folder("other").join(format!("{i}.txt"));
+        let text = unsupported
+            .iter()
+            .fold(text.to_owned(), |text, (from, to)| text.replace(from, to));
+        fs::write(&path, &text).unwrap();
+        let cues = TextFile::parse(text.as_bytes(), &options).unwrap().cues;
+        let theirs = cues_of_ffmpeg(&path);
+        // The ends are not compared, because FFmpeg leaves some of them open.
+        let theirs: Vec<_> = theirs
+            .iter()
+            .filter(|cue| !cue.2.trim().is_empty())
+            .collect();
+        let words = |text: &str| {
+            let text = text.replace('\u{a0}', " ");
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let ours: Vec<_> = cues
+            .iter()
+            .map(|cue| {
+                (
+                    (cue.start + 5_000_000) / 10_000_000,
+                    words(&cue.plain_text()),
+                )
+            })
+            .collect();
+        let theirs: Vec<_> = theirs.iter().map(|cue| (cue.0, words(&cue.2))).collect();
+        if ours != theirs {
+            differences.push(format!("{format:?}: {ours:?}\n{theirs:?}"));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
 /// Draws the subtitles over a gray video with FFmpeg and here.

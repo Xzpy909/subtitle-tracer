@@ -9,13 +9,14 @@
 //! panic is printed.
 
 mod common;
+mod samples;
 
 use std::time::{Duration, Instant};
-use std::{env, panic};
+use std::{env, panic, thread};
 
 use common::{Set, idx_and_sub, pgs_packet, spu, sup};
 use subtitle_tracer::{
-    AssWriter, Decoder, Encoding, Format, Item, TextFile, read_sup, read_vobsub,
+    AssWriter, Decoder, Encoding, Format, Item, Options, TextFile, read_sup, read_vobsub,
 };
 
 const SRT: &str = "1\n00:00:01,000 --> 00:00:02,500\n<i>Moonforge</i> &amp; <font color=\"red\" \
@@ -141,10 +142,15 @@ fn round(seed: u64) {
         }
         decode(format, &config, &packets, random.below(1000));
     }
-    for text in [SRT, VTT] {
+    let options = Options {
+        encoding: Some(Encoding::Windows1250),
+        frame_rate: Some(25.0),
+    };
+    let others = samples::ALL.iter().map(|sample| sample.1);
+    for text in others.chain([SRT, VTT]) {
         let mut data = text.as_bytes().to_vec();
         random.damage(&mut data);
-        if let Ok(file) = TextFile::parse(&data, Some(Encoding::Windows1250)) {
+        if let Ok(file) = TextFile::parse(&data, &options) {
             AssWriter::new(640, 480).script(&file.cues);
         }
     }
@@ -169,7 +175,7 @@ fn a_few_damaged_files() {
 #[ignore = "takes a while"]
 fn many_damaged_files() {
     let rounds = env::var("SUBTITLE_ROUNDS").map_or(300_000, |n| n.parse().unwrap());
-    for seed in 0..rounds {
+    let check = |seed| {
         let start = Instant::now();
         if let Err(panic) = panic::catch_unwind(|| round(seed)) {
             println!("seed {seed}");
@@ -177,14 +183,27 @@ fn many_damaged_files() {
         }
         let time = start.elapsed();
         assert!(time < Duration::from_secs(2), "seed {seed}: {time:?}");
-    }
+    };
+    let threads = thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    thread::scope(|scope| {
+        for first in 0..threads {
+            scope.spawn(move || (first..rounds).step_by(threads as usize).for_each(check));
+        }
+    });
 }
 
 /// Text that could take a very long time with careless searching.
 #[test]
 fn long_repetitions() {
-    let start = Instant::now();
-    for piece in [
+    let pieces = [
+        "[0][]",
+        "{0}{}",
+        "{y:i}",
+        "/",
+        "<br>",
+        "&nbsp",
+        "^",
+        "<sync start=1>",
         "<",
         "<b>",
         "{\\",
@@ -196,16 +215,26 @@ fn long_repetitions() {
         "::cue(",
         "-->",
         "\n",
-    ] {
+    ];
+    let check = |piece: &str| {
+        let start = Instant::now();
         let text = piece.repeat(200_000 / piece.len());
         for config in ["", &format!("WEBVTT\n\nSTYLE\n{text}\n")] {
             for format in [Format::Srt, Format::WebVtt, Format::WebVttWebm] {
                 decode(format, config.as_bytes(), &[text.clone().into_bytes()], 480);
             }
         }
-        let _ = TextFile::parse(format!("WEBVTT\n\n{text}").as_bytes(), None);
+        let _ = TextFile::parse(format!("WEBVTT\n\n{text}").as_bytes(), &Options::default());
+        for (_, sample, _) in samples::ALL {
+            let _ = TextFile::parse(format!("{sample}{text}").as_bytes(), &Options::default());
+        }
         let srt = format!("00:00:01,000 --> 00:00:02,000\n{text}");
-        let _ = TextFile::parse(srt.as_bytes(), None);
-    }
-    assert!(start.elapsed() < Duration::from_secs(20));
+        let _ = TextFile::parse(srt.as_bytes(), &Options::default());
+        assert!(start.elapsed() < Duration::from_secs(10), "{piece:?}");
+    };
+    thread::scope(|scope| {
+        for pieces in pieces.chunks(pieces.len().div_ceil(4)) {
+            scope.spawn(move || pieces.iter().copied().for_each(check));
+        }
+    });
 }

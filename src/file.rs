@@ -1,4 +1,16 @@
+use crate::files::{self, Input};
 use crate::{Cue, Encoding, Error, Format, Result, encoding, srt, webvtt};
+
+/// What a file with text does not tell about itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Options {
+    /// The character set if it is not Unicode, which is recognized. Without it,
+    /// such a file is taken for a Western European one.
+    pub encoding: Option<Encoding>,
+    /// Pictures per second of the video. Some formats count in pictures. Without
+    /// it, 23.976 is used unless the file has it.
+    pub frame_rate: Option<f64>,
+}
 
 /// A file with text subtitles.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +39,9 @@ pub enum WarningKind {
     /// The character set is a guess, or there are broken characters. An
     /// [`Encoding`] can help.
     Encoding,
+    /// The file counts in pictures, and how many there are in a second is a
+    /// guess. [`Options::frame_rate`] can help.
+    FrameRate,
     /// The times of a cue make no sense.
     BadTime,
     /// The line does not belong to anything.
@@ -34,13 +49,12 @@ pub enum WarningKind {
 }
 
 impl TextFile {
-    /// Reads a file. `encoding` is its character set if it is not Unicode,
-    /// which is recognized.
+    /// Reads a file.
     ///
     /// Fails only if the format is unknown or not a text format.
-    pub fn parse(data: &[u8], encoding: Option<Encoding>) -> Result<TextFile> {
+    pub fn parse(data: &[u8], options: &Options) -> Result<TextFile> {
         let format = Format::detect(data).ok_or(Error::UnknownFormat)?;
-        let (text, is_certain) = encoding::decode(data, encoding);
+        let (text, is_certain) = encoding::decode(data, options.encoding);
         let mut warnings = Vec::new();
         if !is_certain {
             warnings.push(Warning {
@@ -51,7 +65,16 @@ impl TextFile {
         let mut cues = match format {
             Format::Srt => srt::parse(&text, &mut warnings),
             Format::WebVtt => webvtt::parse(&text, &mut warnings),
-            _ => return Err(Error::Unsupported("this is not a text format")),
+            _ => {
+                let mut input = Input {
+                    text: &text,
+                    options,
+                    warnings,
+                };
+                let cues = files::parse(format, &mut input);
+                warnings = input.warnings;
+                cues.ok_or(Error::Unsupported("this is not a text format"))?
+            }
         };
         cues.sort_by_key(|cue| cue.start);
         Ok(TextFile {

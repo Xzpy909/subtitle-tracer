@@ -5,7 +5,7 @@
 
 mod css;
 mod settings;
-mod text;
+pub(crate) mod text;
 
 use crate::bytes::Bytes;
 use crate::cue::{Cue, trim};
