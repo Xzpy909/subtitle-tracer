@@ -1,6 +1,8 @@
-//! The formatting in SRT files: some HTML, and some tags of ASS.
+//! The formatting in SRT files: some HTML, and some tags of ASS. Also what
+//! formats need that are made like HTML.
 
 use crate::cue::{Align, Cue, Edge, Look, push, trim};
+use crate::webvtt::text::entity as any_entity;
 use crate::{Color, Span};
 
 /// The size that ASS tags in SRT files refer to.
@@ -206,6 +208,105 @@ fn position(values: &str, cue: &mut Cue) {
         Align::Center => (x - half, x + half),
         Align::Right => (0.0, x),
     });
+}
+
+/// Finds an attribute of a tag, whose value can be in quotes.
+pub(crate) fn attribute<'a>(mut attributes: &'a str, wanted: &str) -> Option<&'a str> {
+    while let Some((name, rest)) = attributes.split_once('=') {
+        let rest = rest.trim_start();
+        let (value, rest) = match rest.as_bytes().first() {
+            Some(b'"') => rest[1..].split_once('"').unwrap_or((&rest[1..], "")),
+            Some(b'\'') => rest[1..].split_once('\'').unwrap_or((&rest[1..], "")),
+            _ => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
+        };
+        if name.trim().eq_ignore_ascii_case(wanted) {
+            return Some(value);
+        }
+        attributes = rest;
+    }
+    None
+}
+
+/// Collects text the way HTML does: white space is a single space, and only
+/// tags start a new line.
+#[derive(Default)]
+pub(crate) struct Flow {
+    spans: Vec<Span>,
+    look: Look,
+    open: Vec<(&'static str, Look)>,
+    /// Whether another space would be too much.
+    is_after_space: bool,
+    has_words: bool,
+}
+
+impl Flow {
+    /// Adds what is in between of tags.
+    pub fn words(&mut self, text: &str) {
+        self.has_words |= !text.trim().is_empty();
+        let mut buffer = [0; 4];
+        let mut at = 0;
+        while let Some(mut character) = text[at..].chars().next() {
+            let rest = &text[at..];
+            at += character.len_utf8();
+            if character == '&' {
+                if let Some((found, length)) = any_entity(rest) {
+                    character = found;
+                    at += length - 1;
+                } else if rest.starts_with("&nbsp") {
+                    character = '\u{a0}';
+                    at += 4;
+                }
+            }
+            let is_space = matches!(character, ' ' | '\t' | '\r' | '\n');
+            if is_space {
+                if self.is_after_space {
+                    continue;
+                }
+                character = ' ';
+            }
+            self.is_after_space = is_space;
+            push(
+                &mut self.spans,
+                character.encode_utf8(&mut buffer),
+                &self.look,
+            );
+        }
+    }
+
+    /// Reads a tag without its brackets. Unknown ones do nothing.
+    pub fn tag(&mut self, tag: &str) {
+        let tag = tag.replace(['\n', '\r'], " ");
+        let tag = format!("<{}>", tag.trim_start());
+        html_tag(&tag, &mut self.look, &mut self.open, &mut self.spans);
+        if tag
+            .get(1..3)
+            .is_some_and(|name| name.eq_ignore_ascii_case("br"))
+        {
+            self.is_after_space = true;
+        }
+    }
+
+    /// Whether there was anything except for tags, even if it is invisible.
+    pub fn has_words(&self) -> bool {
+        self.has_words
+    }
+
+    pub fn finish(mut self) -> Vec<Span> {
+        // Spaces at the end of lines matter when they are not on the left.
+        for i in 0..self.spans.len() {
+            let ends = self
+                .spans
+                .get(i + 1)
+                .is_some_and(|next| next.text.starts_with('\n'));
+            let text = &mut self.spans[i].text;
+            *text = text.replace(" \n", "\n");
+            if ends && text.ends_with(' ') {
+                text.pop();
+            }
+        }
+        self.spans.retain(|span| !span.text.is_empty());
+        self.spans
+    }
 }
 
 #[cfg(test)]

@@ -15,6 +15,10 @@ of pictures become pictures to lay over the video.
 | PGS (Blu-ray) | `.sup` | Yes | |
 | VobSub (DVD) | `.idx` with `.sub` | Yes | |
 
+And these, which only exist as text files: MicroDVD, SubViewer 1 and 2, MPL2,
+TMPlayer, VPlayer, SAMI, RealText, JACOsub, PJS, MPSub, AQTitle, Spruce STL and
+LRC. The format is recognized by what is in the file, not by its name.
+
 What is left out:
 
 - **SRT:** coordinates after the times
@@ -24,16 +28,29 @@ What is left out:
 - **tx3g:** karaoke, highlights, scrolling, blinking and links
 - **VobSub:** custom colors of the `.idx` file, color changes within a picture,
   and the larger pictures of HD DVD
+- **MicroDVD:** positions in pixels, and the character set of the file
+- **SubViewer:** the font size
+- **SAMI:** the looks of the style sheet. `Cue::language` tells the languages
+  apart.
+- **RealText:** scrolling, and the size and color of the window
+- **JACOsub:** colors and fonts of the settings, pictures, effects and the date
+- **Spruce STL:** colors, the font size and fades
+- **LRC:** the times of single words
 
 ## Use
 
 A file:
 
 ```rust
-use subtitle_tracer::{AssWriter, TextFile};
+use subtitle_tracer::{AssWriter, Options, TextFile};
 
-// The second value is the character set, for files that are not Unicode.
-let file = TextFile::parse(&std::fs::read("Moonforge.srt")?, None)?;
+let options = Options {
+    // The character set, for files that are not Unicode.
+    encoding: None,
+    // For files that count in pictures of the video.
+    frame_rate: Some(25.0),
+};
+let file = TextFile::parse(&std::fs::read("Moonforge.srt")?, &options)?;
 let script = AssWriter::new(1920, 1080).script(&file.cues);
 ```
 
@@ -78,7 +95,7 @@ cargo run --example convert -- Moonforge.srt > Moonforge.ass
 ## Plan
 
 1. **The most common formats** (done): SRT, WebVTT, tx3g, PGS, VobSub
-2. **Other text files:** MicroDVD, SubViewer, MPL2, TMPlayer, VPlayer, SAMI,
+2. **Other text files** (done): MicroDVD, SubViewer, MPL2, TMPlayer, VPlayer, SAMI,
    RealText, JACOsub, PJS, MPSub, AQTitle, Spruce STL, LRC
 3. **XML:** TTML, IMSC, EBU-TT, SMPTE-TT, TTML in MP4, DCSubtitle, USF
 4. **Other pictures:** DVB, XSUB, SVCD, CVD

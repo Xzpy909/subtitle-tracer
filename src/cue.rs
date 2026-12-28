@@ -16,6 +16,9 @@ pub struct Cue {
     pub place: Place,
     /// The text, in pieces that look the same. Lines end with `\n`.
     pub text: Vec<Span>,
+    /// The language, for files that have several. It is what the file says, such
+    /// as `en-US`.
+    pub language: Option<String>,
     /// Whether it is to be shown even if subtitles are off.
     pub is_forced: bool,
 }

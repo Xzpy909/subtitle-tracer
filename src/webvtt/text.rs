@@ -113,7 +113,7 @@ fn restyle(element: &Element, rules: &[Rule], look: &mut Look) {
 }
 
 /// Reads a character reference, and tells its length.
-fn entity(text: &str) -> Option<(char, usize)> {
+pub(crate) fn entity(text: &str) -> Option<(char, usize)> {
     let end = text.bytes().take(12).position(|byte| byte == b';')?;
     let name = &text[1..end];
     let character = match name {

@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use crate::{Cue, Format, Picture, Result, encoding, pgs, srt, tx3g, vobsub, webvtt};
+use crate::{Cue, Error, Format, Picture, Result, encoding, pgs, srt, tx3g, vobsub, webvtt};
 
 /// What a [`Decoder`] gives.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +58,7 @@ impl Decoder {
             Format::Tx3g => Kind::Tx3g(tx3g::Decoder::new(config)),
             Format::Pgs => Kind::Pgs(pgs::Decoder::default()),
             Format::VobSub => Kind::VobSub(vobsub::Decoder::new(config)),
+            _ => return Err(Error::Unsupported("this format only exists as files")),
         };
         Ok(Decoder {
             kind,

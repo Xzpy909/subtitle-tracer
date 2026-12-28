@@ -1,4 +1,4 @@
-use crate::{encoding, srt};
+use crate::{encoding, files, srt};
 
 /// A subtitle format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -14,6 +14,32 @@ pub enum Format {
     WebVttMp4,
     /// The timed text of MP4 and MOV files.
     Tx3g,
+    /// MicroDVD (`.sub`).
+    MicroDvd,
+    /// SubViewer (`.sub`), both versions.
+    SubViewer,
+    /// MPL2.
+    Mpl2,
+    /// TMPlayer.
+    TmPlayer,
+    /// VPlayer.
+    VPlayer,
+    /// SAMI (`.smi`).
+    Sami,
+    /// RealText (`.rt`).
+    RealText,
+    /// JACOsub (`.jss`).
+    JacoSub,
+    /// Phoenix Japanimation Society (`.pjs`).
+    Pjs,
+    /// MPSub (`.sub`), the own format of MPlayer.
+    MpSub,
+    /// AQTitle (`.aqt`).
+    AqTitle,
+    /// The `.stl` files of Spruce and DVD Studio Pro.
+    SpruceStl,
+    /// Lyrics (`.lrc`).
+    Lrc,
     /// Presentation graphics of Blu-ray discs, also in `.sup` files.
     Pgs,
     /// Subtitles of DVDs, also in pairs of `.idx` and `.sub` files.
@@ -43,7 +69,10 @@ impl Format {
         if text.lines().any(is_index) {
             return Some(Format::VobSub);
         }
-        srt::is_srt(&text).then_some(Format::Srt)
+        if srt::is_srt(&text) {
+            return Some(Format::Srt);
+        }
+        files::detect(&text)
     }
 
     /// The format of a Matroska track with this codec ID.
@@ -94,7 +123,7 @@ mod tests {
         let srt = "\n1\n00:00:01,000 --> 00:00:02,000\nMoonforge\n";
         assert_eq!(detect(srt), Some(Format::Srt));
         assert_eq!(detect("# VobSub index file, v7\n"), Some(Format::VobSub));
-        assert_eq!(detect("{0}{25}MicroDVD"), None);
+        assert_eq!(detect("Moonforge"), None);
         assert_eq!(detect(""), None);
         assert_eq!(Format::detect(b"PG\0\0\0\0\0\0\0\0\x16"), Some(Format::Pgs));
     }
