@@ -3,8 +3,8 @@ use std::collections::VecDeque;
 use crate::captions::{Captions, Codec, Screen, Video};
 use crate::picture::Size;
 use crate::{
-    Cue, Error, Format, Picture, Result, dvb, encoding, pgs, png, srt, ttml, tx3g, usf, vcd,
-    vobsub, webvtt, xsub,
+    Cue, Error, Format, Picture, Result, arib, dvb, encoding, pgs, png, srt, teletext, ttml, tx3g,
+    usf, vcd, vobsub, webvtt, xsub,
 };
 
 /// What a [`Decoder`] gives.
@@ -52,6 +52,8 @@ enum Kind {
     Xsub(xsub::Decoder),
     Svcd(vcd::Svcd),
     Cvd(vcd::Cvd),
+    Teletext(Box<teletext::Decoder>),
+    Arib(Box<arib::Decoder>),
     /// A track that has only captions.
     Captions(Box<Captions>),
     VideoCaptions(Video, Box<Captions>),
@@ -66,6 +68,7 @@ impl Decoder {
     /// | WebVTT in MP4 | Contents of the `vttC` box |
     /// | tx3g | Sample description without the box header and the 8 bytes that all descriptions start with |
     /// | Captions in a video | `CodecPrivate` of the Matroska track, or contents of the `avcC` or `hvcC` box. Without it, the video is taken for one that has start codes |
+    /// | Teletext | Contents of the `teletext_descriptor` of the program, which tells the languages |
     /// | XSUB | The four letters of the format in the AVI file, `DXSB` or `DXSA` |
     ///
     /// A damaged configuration is used as far as possible.
@@ -86,6 +89,8 @@ impl Decoder {
             Format::Xsub => Kind::Xsub(xsub::Decoder::new(config)),
             Format::Svcd => Kind::Svcd(vcd::Svcd::default()),
             Format::Cvd => Kind::Cvd(vcd::Cvd::default()),
+            Format::Teletext => Kind::Teletext(Box::new(teletext::Decoder::new(config))),
+            Format::Arib => Kind::Arib(Box::default()),
             Format::Cea608Mp4 | Format::Cea708Mp4 => Kind::Captions(Box::default()),
             Format::H264Captions => video(Codec::H264),
             Format::HevcCaptions => video(Codec::Hevc),
@@ -178,6 +183,8 @@ impl Decoder {
             Kind::Xsub(decoder) => decoder.decode(data, start, end, &mut self.items),
             Kind::Svcd(decoder) => decoder.decode(data, start, end, &mut self.items),
             Kind::Cvd(decoder) => decoder.decode(data, start, end, &mut self.items),
+            Kind::Teletext(decoder) => decoder.read(data, start, &mut screens),
+            Kind::Arib(decoder) => decoder.read(data, start, &mut screens),
             Kind::Captions(captions) => captions.read_mp4(data, start, duration, &mut screens),
             Kind::VideoCaptions(video, captions) => {
                 video.read(data, start, end, captions, &mut screens);
@@ -191,13 +198,16 @@ impl Decoder {
         result
     }
 
-    /// Tells that the track has ended, which gives the last captions of a video.
+    /// Tells that the track has ended, which gives the last captions of a video and
+    /// the last page of Teletext.
     pub fn finish(&mut self) {
-        if let Kind::VideoCaptions(video, captions) = &mut self.kind {
-            let mut screens = Vec::new();
-            video.finish(captions, &mut screens);
-            self.items.extend(screens.into_iter().map(Item::Screen));
+        let mut screens = Vec::new();
+        match &mut self.kind {
+            Kind::VideoCaptions(video, captions) => video.finish(captions, &mut screens),
+            Kind::Teletext(decoder) => decoder.finish(&mut screens),
+            _ => {}
         }
+        self.items.extend(screens.into_iter().map(Item::Screen));
     }
 
     /// Takes the next result, until there is none left.
@@ -213,6 +223,8 @@ impl Decoder {
             Kind::DvbSub(decoder) => decoder.reset(),
             Kind::Svcd(decoder) => decoder.reset(),
             Kind::Cvd(decoder) => decoder.reset(),
+            Kind::Teletext(decoder) => decoder.reset(),
+            Kind::Arib(decoder) => decoder.reset(),
             Kind::Captions(captions) => captions.reset(),
             Kind::VideoCaptions(video, captions) => {
                 video.reset();

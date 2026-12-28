@@ -2,9 +2,9 @@
 //!
 //! Text comes out as [`Cue`]s, which [`AssWriter`] turns into events for
 //! ass-tracer or any other ASS renderer. Formats that consist of pictures come
-//! out as [`Picture`]s, ready to be laid over the video. The captions of American
-//! television are text, but come as [`Screen`]s, because the end of a text is not
-//! known when it starts.
+//! out as [`Picture`]s, ready to be laid over the video. Captions of
+//! television and Teletext are text, but come as [`Screen`]s, because the end of a
+//! text is not known when it starts.
 //!
 //! - [`TextFile::parse`] reads a whole file of text subtitles.
 //! - [`Decoder`] reads the packets of a subtitle track in a video.
@@ -27,6 +27,7 @@
 //! # Ok::<(), subtitle_tracer::Error>(())
 //! ```
 
+mod arib;
 mod ass;
 mod bytes;
 mod captions;
@@ -35,11 +36,13 @@ mod cue;
 mod dcsubtitle;
 mod decoder;
 mod dvb;
+mod ebu_stl;
 mod encoding;
 mod error;
 mod file;
 mod files;
 mod format;
+mod grid;
 mod inflate;
 mod markup;
 mod pgs;
@@ -47,6 +50,7 @@ mod picture;
 mod png;
 mod scan;
 mod srt;
+mod teletext;
 mod ttml;
 mod tx3g;
 mod usf;

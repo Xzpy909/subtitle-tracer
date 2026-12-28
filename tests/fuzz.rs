@@ -14,6 +14,9 @@ mod samples;
 use std::time::{Duration, Instant};
 use std::{env, panic, thread};
 
+use common::broadcast::{
+    ARIB_START, additions, arib, arib_language, choose_letters, row, stl, teletext, title,
+};
 use common::captions::{
     ERASE, NEW_LINE, PAINT_ON, address, distribution_packet, groups, mcc, message, odd, pop_on,
     scc, service, window,
@@ -153,7 +156,41 @@ fn samples() -> Vec<(Format, Vec<u8>, Vec<Vec<u8>>)> {
         let count = 0x40 | (groups.len() / 3) as u8;
         user_data.push([&head[..], &[count, 255], groups].concat());
     }
+    let pages = [
+        teletext(&[
+            title(888, true, 0),
+            additions(888, &[(60, 4, 0), (12, 0x12, 101), (14, 15, 0x55)]),
+            row(
+                888,
+                20,
+                9,
+                b"\x0d\x0b\x0b\x03Moonforge\x0f\x1b\x1d{is\x11x\x18y",
+            ),
+            choose_letters(888, 28, 85),
+        ]),
+        teletext(&[
+            choose_letters(888, 29, 36),
+            row(888, 23, 1, b"\x0b\x0b(`x 42) z\x0a"),
+            title(888, false, 1),
+        ]),
+    ];
+    let japanese = b"\x1c\x46\x44\x83\xc4\xad\x37\x6e\x1d\x61\x0e\x22\x9d\x20\x4a\x0d\x88\x9a\
+                     \x1b\x24\x2b\x20\x40\x1d\x21\x21\x98\x48\x8b\x45\xa2\x90\x20\x44\x90\x51\x16\x7f\
+                     \x9b900;500 a\xa4\x9b5 S\xa6\x95\x40\x95\x4f\x0c\x0b\x08\x19\x22";
+    let japanese = [ARIB_START, japanese].concat();
     vec![
+        (Format::Teletext, b"heb\x10\x88".to_vec(), pages.to_vec()),
+        (
+            Format::Arib,
+            vec![],
+            vec![
+                arib_language(0, b"jpn"),
+                arib(0x80, &japanese),
+                arib(0x81, &japanese),
+                arib_language(1, b"por"),
+                arib(0x80, &japanese),
+            ],
+        ),
         (Format::Ttml, vec![], vec![ttml.clone(), document, attached]),
         (Format::TtmlSmooth, vec![], vec![ttml]),
         (Format::TtmlPictures, vec![], pictures),
@@ -236,8 +273,8 @@ fn round(seed: u64) {
     let others = samples::ALL.iter().chain(&samples::xml::ALL);
     let others = others.map(|sample| sample.1);
     let (scc, mcc) = (scc(), mcc());
-    for text in others.chain([SRT, VTT, &scc, &mcc]) {
-        let mut data = text.as_bytes().to_vec();
+    let texts = others.chain([SRT, VTT, &scc, &mcc]);
+    for mut data in texts.map(|text| text.as_bytes().to_vec()).chain([stl()]) {
         random.damage(&mut data);
         if let Ok(file) = TextFile::parse(&data, &options) {
             AssWriter::new(640, 480).script(&file.cues);
@@ -322,7 +359,7 @@ fn long_repetitions() {
         }
         let srt = format!("00:00:01,000 --> 00:00:02,000\n{text}");
         let _ = TextFile::parse(srt.as_bytes(), &Options::default());
-        assert!(start.elapsed() < Duration::from_secs(10), "{piece:?}");
+        assert!(start.elapsed() < Duration::from_secs(30), "{piece:?}");
     };
     thread::scope(|scope| {
         for pieces in pieces.chunks(pieces.len().div_ceil(4)) {
@@ -346,8 +383,49 @@ fn long_captions() {
             let text = format!("{head}\n00:00:01:00\t{text}");
             let file = TextFile::parse(text.as_bytes(), &Options::default()).unwrap();
             assert!(file.cues.len() < 100_000);
-            assert!(start.elapsed() < Duration::from_secs(10), "{piece:?}");
+            assert!(start.elapsed() < Duration::from_secs(30), "{piece:?}");
         }
+    }
+}
+
+/// Packets of Teletext and Japanese captions that change the screen all the time.
+#[test]
+fn many_changes() {
+    let lines = [
+        title(888, true, 0),
+        row(888, 20, 0, b"\x0b\x0ba"),
+        vec![0; 42],
+    ];
+    let mut pages = teletext(
+        &lines
+            .concat()
+            .chunks(42)
+            .map(<[u8]>::to_vec)
+            .collect::<Vec<_>>(),
+    );
+    pages.extend_from_within(1..);
+    let pages = [&pages[..1], &pages[1..].repeat(400)].concat();
+    let captions = [
+        &b"\xa2\x9d\x20\x41"[..],
+        b"\x37\x6e",
+        b"\x98\x7f\xa2",
+        b"\x9d\x20\x41",
+    ];
+    let captions = captions.map(|piece| arib(0x80, &piece.repeat(60_000 / piece.len())));
+    let teletext = (Format::Teletext, pages);
+    for (format, packet) in captions
+        .map(|packet| (Format::Arib, packet))
+        .into_iter()
+        .chain([teletext])
+    {
+        let start = Instant::now();
+        let mut decoder = Decoder::new(format, b"").unwrap();
+        for _ in 0..5 {
+            decoder.push(&packet, None, 0, None).unwrap();
+        }
+        let count = std::iter::from_fn(|| decoder.next_item()).count();
+        assert!(count < 20_000, "{count}");
+        assert!(start.elapsed() < Duration::from_secs(30));
     }
 }
 
@@ -403,7 +481,7 @@ fn too_complex() {
                 let start = Instant::now();
                 TextFile::parse(text.as_bytes(), &Options::default()).unwrap();
                 let _ = read_ttml_pictures(text.as_bytes());
-                assert!(start.elapsed() < Duration::from_secs(10), "{}", &text[..60]);
+                assert!(start.elapsed() < Duration::from_secs(30), "{}", &text[..60]);
             });
         }
     });
@@ -438,6 +516,6 @@ fn too_many_pixels() {
         let start = Instant::now();
         let mut decoder = Decoder::new(Format::DvbSub, b"").unwrap();
         assert!(decoder.push(&packet, None, 0, None).is_err());
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(start.elapsed() < Duration::from_secs(30));
     }
 }

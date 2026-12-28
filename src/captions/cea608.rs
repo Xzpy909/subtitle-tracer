@@ -1,9 +1,10 @@
 //! CEA-608, the captions of analog television. The rules are those of 47 CFR
 //! 79.101.
 
-use super::{BLACK, Cell, MARGIN, PEN, Pen, ROW, Row, cue, extent, put, text};
+use super::{MARGIN, PEN, ROW};
+use crate::Color;
 use crate::cue::{Align, Cue, Edge};
-use crate::{Color, Span};
+use crate::grid::{BLACK, Cell, Pen, Row, arrange, cue, extent, groups, put, text};
 
 const ROWS: usize = 15;
 const COLUMNS: usize = 32;
@@ -362,55 +363,32 @@ impl Screens {
         if self.shown.is_partial {
             return Vec::new();
         }
-        let mut cues = Vec::new();
-        let mut rows = self.shown.rows.as_slice();
-        while let Some(start) = rows.iter().position(|row| extent(row).is_some()) {
-            rows = &rows[start..];
-            let end = rows.iter().position(|row| extent(row).is_none());
-            let (block, rest) = rows.split_at(end.unwrap_or(rows.len()));
-            let first = ROWS - rows.len();
-            cues.push(self.block(first, block));
-            rows = rest;
-        }
-        cues
+        let groups = groups(&self.shown.rows);
+        groups
+            .map(|(first, rows)| self.block(first, rows))
+            .collect()
     }
 
     fn block(&self, first: usize, rows: &[Row]) -> Cue {
-        let extents: Vec<_> = rows.iter().filter_map(extent).collect();
-        let left = extents.iter().map(|extent| extent.0).min().unwrap_or(0);
-        let right = extents.iter().map(|extent| extent.1).max().unwrap_or(0);
         let x = |column: f64| MARGIN + 0.8 * column / COLUMNS as f64;
         let y = |row: usize| MARGIN + ROW * row as f64;
-        let place = |text: Vec<Span>, align, column| {
-            // Text that grows must not move.
-            if self.is_live || first < ROWS / 2 {
-                cue(text, align, x(column), Edge::Top, y(first))
-            } else {
-                cue(text, align, x(column), Edge::Bottom, y(first + rows.len()))
-            }
-        };
-        let from_left = || place(text(rows, Some(left)), Align::Left, left as f64);
+        // Text that grows must not move.
         if self.is_live {
-            return from_left();
+            let left = rows.iter().filter_map(|row| Some(extent(row)?.0)).min();
+            let text = text(rows, left);
+            return cue(
+                text,
+                Align::Left,
+                x(left.unwrap_or(0) as f64),
+                Edge::Top,
+                y(first),
+            );
         }
-        // Another font has letters of other widths, so it matters which side of
-        // the lines was meant to be even.
-        let is_centered = |middle: f64| {
-            let distance = |&(start, end): &(usize, usize)| (start + end) as f64 / 2.0 - middle;
-            extents.iter().all(|extent| distance(extent).abs() <= 1.0)
-        };
-        let half = COLUMNS as f64 / 2.0;
-        let middle = (left + right) as f64 / 2.0;
-        if is_centered(half) {
-            place(text(rows, None), Align::Center, half)
-        } else if extents.iter().all(|extent| extent.0 == left) {
-            from_left()
-        } else if is_centered(middle) {
-            place(text(rows, None), Align::Center, middle)
-        } else if extents.iter().all(|extent| extent.1 == right) {
-            place(text(rows, None), Align::Right, right as f64)
+        let (align, column, text) = arrange(rows, COLUMNS);
+        if first < ROWS / 2 {
+            cue(text, align, x(column), Edge::Top, y(first))
         } else {
-            from_left()
+            cue(text, align, x(column), Edge::Bottom, y(first + rows.len()))
         }
     }
 }

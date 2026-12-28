@@ -9,14 +9,15 @@ mod video;
 use std::collections::BTreeMap;
 
 use crate::bytes::Bytes;
-use crate::cue::{Align, Cue, Edge, Look, Place, push};
-use crate::{Color, Error, Result, Span};
+use crate::cue::Cue;
+use crate::grid::{self, Pen};
+use crate::{Error, Result};
 
 pub(crate) use files::{mcc, scc};
 pub(crate) use video::{Codec, Video};
 
-/// One of the captions that a video can have at the same time, for example for
-/// another language.
+/// One of the captions that a video or a track can have at the same time, for
+/// example for another language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Channel {
     /// CEA-608, from 1 to 4. They are called CC1 to CC4. Usually, 1 has the
@@ -25,6 +26,13 @@ pub enum Channel {
     /// A service of CEA-708, from 1 to 63. Usually, 1 has the language of the
     /// video.
     Cea708(u8),
+    /// A page of Teletext, from 100 to 899. Usually, each language has its own.
+    Teletext(u16),
+    /// The Japanese and Brazilian captions, from 1 to 8 for each language.
+    Arib(u8),
+    /// Announcements in the way of [`Channel::Arib`], which are shown over the
+    /// video at any time.
+    AribNotice(u8),
 }
 
 /// All that a channel shows from some time on. It replaces what the same channel
@@ -47,115 +55,10 @@ const MARGIN: f64 = 0.1;
 /// There are 15 rows in there.
 const ROW: f64 = 0.8 / 15.0;
 
-/// How a letter looks.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Pen {
-    italic: bool,
-    underline: bool,
-    color: Color,
-    background: Color,
-    /// Height in relation to that of a row.
-    size: f64,
-}
-
-const WHITE: Color = Color::rgb(255, 255, 255);
-const BLACK: Color = Color::rgb(0, 0, 0);
-
 const PEN: Pen = Pen {
-    italic: false,
-    underline: false,
-    color: WHITE,
-    background: BLACK,
-    size: 1.0,
+    size: ROW,
+    ..grid::PEN
 };
-
-impl Pen {
-    /// White on black is what all captions are unless they say something else,
-    /// so that is left to the player. So is the background of text without one,
-    /// because it needs an outline then.
-    fn look(&self) -> Look {
-        Look {
-            italic: self.italic,
-            underline: self.underline,
-            color: Some(self.color).filter(|&color| color != WHITE),
-            background: Some(self.background).filter(|color| color.a > 0 && *color != BLACK),
-            size: Some(ROW * self.size),
-            ..Look::default()
-        }
-    }
-}
-
-/// A place for a letter. Without one, the video can be seen.
-type Cell = Option<(char, Pen)>;
-type Row = Vec<Cell>;
-
-/// Writes to a place in a row that may not be there yet.
-fn put(row: &mut Row, column: usize, cell: Cell) {
-    if row.len() <= column {
-        row.resize(column + 1, None);
-    }
-    row[column] = cell;
-}
-
-/// The first column of a row that has text, and the one after the last.
-fn extent(row: &Row) -> Option<(usize, usize)> {
-    let is_text = |cell: &Cell| cell.is_some_and(|(letter, _)| !letter.is_whitespace());
-    let start = row.iter().position(is_text)?;
-    let end = row.iter().rposition(is_text)?;
-    Some((start, end + 1))
-}
-
-/// The text of some rows. Those that begin after the column `indent` get spaces
-/// in front.
-fn text(rows: &[Row], indent: Option<usize>) -> Vec<Span> {
-    let mut spans = Vec::new();
-    let mut look = Look::default();
-    for (i, row) in rows.iter().enumerate() {
-        if i > 0 {
-            push(&mut spans, "\n", &look);
-        }
-        let Some((start, end)) = extent(row) else {
-            continue;
-        };
-        for (column, cell) in row[..end].iter().enumerate().skip(start) {
-            let (letter, pen) = cell.unwrap_or((' ', PEN));
-            look = pen.look();
-            if column == start {
-                let spaces = start - indent.unwrap_or(start).min(start);
-                let look = Look {
-                    underline: false,
-                    ..look.clone()
-                };
-                push(&mut spans, &"\u{a0}".repeat(spaces), &look);
-            }
-            push(&mut spans, letter.encode_utf8(&mut [0; 4]), &look);
-        }
-    }
-    spans
-}
-
-/// Text at a position from 0 to 1. Lines are not to be broken, so the area for
-/// them is as wide as it can be.
-fn cue(text: Vec<Span>, align: Align, x: f64, edge: Edge, y: f64) -> Cue {
-    let x = x.clamp(0.0, 1.0);
-    let area = match align {
-        Align::Left => (x, 1.0),
-        Align::Center => (x - x.min(1.0 - x), x + x.min(1.0 - x)),
-        Align::Right => (0.0, x),
-    };
-    let place = Place {
-        align,
-        edge,
-        y: Some(y.clamp(0.0, 1.0)),
-        area: Some(area),
-        ..Place::default()
-    };
-    Cue {
-        place,
-        text,
-        ..Cue::default()
-    }
-}
 
 /// Reads all channels.
 #[derive(Debug, Default)]
