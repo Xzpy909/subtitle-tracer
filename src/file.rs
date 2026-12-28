@@ -1,5 +1,7 @@
 use crate::files::{self, Input};
-use crate::{Cue, Encoding, Error, Format, Result, encoding, srt, webvtt};
+use crate::{
+    Cue, Encoding, Error, Format, Result, dcsubtitle, encoding, srt, ttml, usf, webvtt, xml,
+};
 
 /// What a file with text does not tell about itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,6 +46,11 @@ pub enum WarningKind {
     FrameRate,
     /// The times of a cue make no sense.
     BadTime,
+    /// There are pictures, which are not in the result. The ones inside of a TTML
+    /// file can be read with [`read_ttml_pictures`](crate::read_ttml_pictures).
+    Picture,
+    /// The file has too much at the same time, and the rest of it was left out.
+    TooComplex,
     /// The line does not belong to anything.
     UnknownLine,
 }
@@ -54,7 +61,10 @@ impl TextFile {
     /// Fails only if the format is unknown or not a text format.
     pub fn parse(data: &[u8], options: &Options) -> Result<TextFile> {
         let format = Format::detect(data).ok_or(Error::UnknownFormat)?;
-        let (text, is_certain) = encoding::decode(data, options.encoding);
+        // XML files can say which character set they have.
+        let named = || Encoding::from_name(&xml::encoding(data)?);
+        let encoding = options.encoding.or_else(named);
+        let (text, is_certain) = encoding::decode(data, encoding);
         let mut warnings = Vec::new();
         if !is_certain {
             warnings.push(Warning {
@@ -65,6 +75,9 @@ impl TextFile {
         let mut cues = match format {
             Format::Srt => srt::parse(&text, &mut warnings),
             Format::WebVtt => webvtt::parse(&text, &mut warnings),
+            Format::Ttml => ttml::parse(&text, options.into(), &mut warnings),
+            Format::DcSubtitle => dcsubtitle::parse(&text, &mut warnings),
+            Format::Usf => usf::parse(&text, &mut warnings),
             _ => {
                 let mut input = Input {
                     text: &text,

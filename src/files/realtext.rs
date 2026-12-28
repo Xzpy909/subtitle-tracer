@@ -3,7 +3,7 @@
 use super::{Input, close};
 use crate::cue::{Align, Cue, trim};
 use crate::markup::{self, Flow};
-use crate::scan::{SECOND, Scan};
+use crate::scan::{Scan, whole_seconds};
 
 pub(super) fn is_start(line: &str) -> bool {
     line.get(..7)
@@ -65,7 +65,7 @@ fn time(text: &str) -> Option<i64> {
     let mut seconds = scan.number()?;
     let mut scales = [60, 60, 24].into_iter();
     let mut parts = vec![seconds];
-    while scan.text(":").is_some() {
+    while parts.len() < 4 && scan.text(":").is_some() {
         parts.push(scan.number()?);
     }
     let mut scale = 1;
@@ -78,5 +78,5 @@ fn time(text: &str) -> Option<i64> {
         Some(()) => scan.fraction()?,
         None => 0,
     };
-    Some(seconds * SECOND + part)
+    Some(whole_seconds(seconds)? + part)
 }

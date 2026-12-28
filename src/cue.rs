@@ -145,3 +145,25 @@ pub(crate) fn trim(spans: &mut Vec<Span>) {
         spans.remove(0);
     }
 }
+
+/// Removes spaces at the end of lines, which matter when lines are not on the
+/// left.
+pub(crate) fn trim_lines(spans: &mut Vec<Span>) {
+    for i in 0..spans.len() {
+        let next = spans.get(i + 1);
+        let is_end = next.is_some_and(|next| next.text.starts_with('\n'));
+        let text = &mut spans[i].text;
+        if text.contains(" \n") {
+            let (lines, last) = text.rsplit_once('\n').unwrap_or_default();
+            let lines: String = lines
+                .split('\n')
+                .flat_map(|line| [line.trim_end_matches(' '), "\n"])
+                .collect();
+            *text = lines + last;
+        }
+        if is_end {
+            text.truncate(text.trim_end_matches(' ').len());
+        }
+    }
+    spans.retain(|span| !span.text.is_empty());
+}

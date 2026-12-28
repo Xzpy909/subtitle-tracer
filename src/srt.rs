@@ -3,6 +3,7 @@
 use crate::cue::Cue;
 use crate::file::{Warning, WarningKind, lines};
 use crate::markup;
+use crate::scan::whole_seconds;
 
 pub(crate) fn is_srt(text: &str) -> bool {
     lines(text).any(|line| timing(line).is_some())
@@ -91,7 +92,7 @@ fn time(text: &str) -> Option<i64> {
         return None;
     }
     let scale = 10i64.pow(9 - fraction.len().min(9) as u32);
-    let total = (hours * 3600 + minutes * 60 + seconds) * 1_000_000_000 + number(fraction)? * scale;
+    let total = whole_seconds(hours * 3600 + minutes * 60 + seconds)? + number(fraction)? * scale;
     // Nothing is visible before the video starts.
     Some(if is_negative { 0 } else { total })
 }

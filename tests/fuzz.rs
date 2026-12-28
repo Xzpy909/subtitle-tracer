@@ -14,9 +14,10 @@ mod samples;
 use std::time::{Duration, Instant};
 use std::{env, panic, thread};
 
-use common::{Set, idx_and_sub, pgs_packet, spu, sup};
+use common::{Set, idx_and_sub, pgs_packet, picture_document, png, spu, sup};
 use subtitle_tracer::{
-    AssWriter, Decoder, Encoding, Format, Item, Options, TextFile, read_sup, read_vobsub,
+    AssWriter, Decoder, Encoding, Format, Item, Options, TextFile, read_sup, read_ttml_pictures,
+    read_vobsub,
 };
 
 const SRT: &str = "1\n00:00:01,000 --> 00:00:02,500\n<i>Moonforge</i> &amp; <font color=\"red\" \
@@ -91,7 +92,18 @@ fn samples() -> Vec<(Format, Vec<u8>, Vec<Vec<u8>>)> {
     later.state = 0;
     later.crop = Some([1, 1, 20, 2]);
     let graphics = vec![pgs_packet(&Set::example(1)), pgs_packet(&later)];
+    let document = picture_document("#i").into_bytes();
+    let pictures = read_ttml_pictures(&document).unwrap().packets;
+    let pictures = pictures.into_iter().map(|packet| packet.data).collect();
+    let mut attached = picture_document("urn:mpeg:14496-30:subs:1").into_bytes();
+    attached.extend(png());
+    let ttml = samples::xml::TTML.as_bytes().to_vec();
+    let usf = samples::xml::USF;
     vec![
+        (Format::Ttml, vec![], vec![ttml.clone(), document, attached]),
+        (Format::TtmlSmooth, vec![], vec![ttml]),
+        (Format::TtmlPictures, vec![], pictures),
+        (Format::Usf, usf.into(), vec![usf.into()]),
         (Format::Srt, vec![], vec![SRT.as_bytes().to_vec()]),
         (Format::WebVtt, header, vec![text.as_bytes().to_vec()]),
         (
@@ -117,6 +129,7 @@ fn decode(format: Format, config: &[u8], packets: &[Vec<u8>], size: usize) {
     for packet in packets {
         format.is_key(packet);
         let _ = decoder.push(packet, Some(packet), i64::MAX - 5, Some(10));
+        let _ = decoder.push(packet, None, 0, None);
         while let Some(item) = decoder.next_item() {
             match item {
                 Item::Text(cue) => drop(writer.packet(&cue, 0)),
@@ -146,7 +159,8 @@ fn round(seed: u64) {
         encoding: Some(Encoding::Windows1250),
         frame_rate: Some(25.0),
     };
-    let others = samples::ALL.iter().map(|sample| sample.1);
+    let others = samples::ALL.iter().chain(&samples::xml::ALL);
+    let others = others.map(|sample| sample.1);
     for text in others.chain([SRT, VTT]) {
         let mut data = text.as_bytes().to_vec();
         random.damage(&mut data);
@@ -154,6 +168,9 @@ fn round(seed: u64) {
             AssWriter::new(640, 480).script(&file.cues);
         }
     }
+    let mut data = picture_document("#i").into_bytes();
+    random.damage(&mut data);
+    let _ = read_ttml_pictures(&data);
     let mut data = sup(&[Set::example(1), Set::clear(2)]);
     random.damage(&mut data);
     if let Ok(track) = read_sup(&data) {
@@ -225,7 +242,7 @@ fn long_repetitions() {
             }
         }
         let _ = TextFile::parse(format!("WEBVTT\n\n{text}").as_bytes(), &Options::default());
-        for (_, sample, _) in samples::ALL {
+        for (_, sample, _) in samples::ALL.iter().chain(&samples::xml::ALL) {
             let _ = TextFile::parse(format!("{sample}{text}").as_bytes(), &Options::default());
         }
         let srt = format!("00:00:01,000 --> 00:00:02,000\n{text}");
@@ -235,6 +252,60 @@ fn long_repetitions() {
     thread::scope(|scope| {
         for pieces in pieces.chunks(pieces.len().div_ceil(4)) {
             scope.spawn(move || pieces.iter().copied().for_each(check));
+        }
+    });
+}
+
+/// Every number in turn is as large as it can be.
+#[test]
+fn large_numbers() {
+    let samples = samples::ALL.iter().chain(&samples::xml::ALL);
+    let (index, data) = idx_and_sub(&spu());
+    for text in samples.map(|sample| sample.1).chain([SRT, VTT, &index]) {
+        let is_digit = |at: usize| text.as_bytes()[at].is_ascii_digit();
+        let starts = (1..text.len()).filter(|&at| is_digit(at) && !is_digit(at - 1));
+        for start in starts {
+            let end = (start..text.len()).find(|&at| !is_digit(at));
+            let end = end.unwrap_or(text.len());
+            for number in ["999999999", "9999999999999999999999", "0"] {
+                let text = format!("{}{number}{}", &text[..start], &text[end..]);
+                if let Ok(file) = TextFile::parse(text.as_bytes(), &Options::default()) {
+                    AssWriter::new(640, 480).script(&file.cues);
+                }
+                let _ = read_vobsub(text.as_bytes(), &data);
+            }
+        }
+    }
+}
+
+/// Documents that would need far too much time if everything in them counted.
+#[test]
+fn too_complex() {
+    let repeat = |count, piece: fn(usize) -> String| (0..count).map(piece).collect::<String>();
+    let body = |inside: String| format!("<tt><body>{inside}</body></tt>");
+    let paragraphs = |n| format!("<p begin='{n}s' end='99999s'>a</p>");
+    let parts = |n| format!("<span begin='{n}s'>a</span>");
+    let sets = |n| format!("<set begin='{n}ms' tts:color='red'/>");
+    let styles = |n| format!("<style xml:id='s{n}' style='s{} s{}'/>", n + 1, n + 2);
+    let cases = [
+        body(repeat(20_000, paragraphs)),
+        body(format!("<p>{}</p>", repeat(20_000, parts))),
+        body(format!("<p>a{}</p>", repeat(20_000, sets))),
+        body("<div>".repeat(50_000)),
+        body("<p>".repeat(50_000)),
+        format!(
+            "<tt><head>{}</head><body style='s0'/></tt>",
+            repeat(20_000, styles)
+        ),
+    ];
+    thread::scope(|scope| {
+        for text in cases {
+            scope.spawn(move || {
+                let start = Instant::now();
+                TextFile::parse(text.as_bytes(), &Options::default()).unwrap();
+                let _ = read_ttml_pictures(text.as_bytes());
+                assert!(start.elapsed() < Duration::from_secs(10), "{}", &text[..60]);
+            });
         }
     });
 }

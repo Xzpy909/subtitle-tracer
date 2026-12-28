@@ -3,8 +3,12 @@
 
 use subtitle_tracer::Format;
 
-type Sample = (Format, &'static str, &'static [(i64, i64, &'static str)]);
+#[allow(dead_code)]
+pub mod xml;
 
+pub type Sample = (Format, &'static str, &'static [(i64, i64, &'static str)]);
+
+#[allow(dead_code)]
 pub const ALL: [Sample; 15] = [
     (
         Format::MicroDvd,

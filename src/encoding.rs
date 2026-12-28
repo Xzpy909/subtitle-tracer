@@ -34,6 +34,25 @@ pub enum Encoding {
 }
 
 impl Encoding {
+    /// Finds a character set by its official name in lower case.
+    pub(crate) fn from_name(name: &str) -> Option<Encoding> {
+        Some(match name {
+            "windows-874" | "iso-8859-11" | "tis-620" => Encoding::Windows874,
+            "windows-1250" => Encoding::Windows1250,
+            "windows-1251" => Encoding::Windows1251,
+            "windows-1252" | "iso-8859-1" | "us-ascii" => Encoding::Windows1252,
+            "windows-1253" => Encoding::Windows1253,
+            "windows-1254" | "iso-8859-9" => Encoding::Windows1254,
+            "windows-1255" => Encoding::Windows1255,
+            "windows-1256" => Encoding::Windows1256,
+            "windows-1257" => Encoding::Windows1257,
+            "windows-1258" => Encoding::Windows1258,
+            "iso-8859-2" => Encoding::Iso8859_2,
+            "koi8-r" => Encoding::Koi8R,
+            _ => return None,
+        })
+    }
+
     fn decode(self, data: &[u8]) -> String {
         let upper: Vec<char> = tables::upper_half(self).chars().collect();
         let decode = |&byte: &u8| match byte.checked_sub(0x80) {
