@@ -1,6 +1,9 @@
 //! Turning the bytes of a file into text.
 
+mod latin;
 mod tables;
+
+pub(crate) use latin::{accented, iso_6937};
 
 /// A character set of the time before Unicode. Files do not say which one they
 /// use, so the app has to choose, for example by the language.
@@ -29,6 +32,14 @@ pub enum Encoding {
     Windows1258,
     /// Central European, ISO 8859-2.
     Iso8859_2,
+    /// Cyrillic, ISO 8859-5.
+    Iso8859_5,
+    /// Arabic, ISO 8859-6.
+    Iso8859_6,
+    /// Greek, ISO 8859-7.
+    Iso8859_7,
+    /// Hebrew, ISO 8859-8.
+    Iso8859_8,
     /// Russian, KOI8-R.
     Koi8R,
 }
@@ -48,12 +59,16 @@ impl Encoding {
             "windows-1257" => Encoding::Windows1257,
             "windows-1258" => Encoding::Windows1258,
             "iso-8859-2" => Encoding::Iso8859_2,
+            "iso-8859-5" => Encoding::Iso8859_5,
+            "iso-8859-6" => Encoding::Iso8859_6,
+            "iso-8859-7" => Encoding::Iso8859_7,
+            "iso-8859-8" => Encoding::Iso8859_8,
             "koi8-r" => Encoding::Koi8R,
             _ => return None,
         })
     }
 
-    fn decode(self, data: &[u8]) -> String {
+    pub(crate) fn decode(self, data: &[u8]) -> String {
         let upper: Vec<char> = tables::upper_half(self).chars().collect();
         let decode = |&byte: &u8| match byte.checked_sub(0x80) {
             None => char::from(byte),
@@ -134,6 +149,10 @@ mod tests {
             Encoding::Windows1257,
             Encoding::Windows1258,
             Encoding::Iso8859_2,
+            Encoding::Iso8859_5,
+            Encoding::Iso8859_6,
+            Encoding::Iso8859_7,
+            Encoding::Iso8859_8,
             Encoding::Koi8R,
         ] {
             let count = tables::upper_half(encoding).chars().count();

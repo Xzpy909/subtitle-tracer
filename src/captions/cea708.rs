@@ -3,9 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use super::{BLACK, Cell, MARGIN, PEN, Pen, ROW, Row, cue, extent, put, text};
+use super::{MARGIN, PEN, ROW};
 use crate::Color;
 use crate::cue::{Align, Cue, Edge, Writing};
+use crate::grid::{BLACK, Cell, Pen, Row, cue, extent, put, text};
 use crate::scan::SECOND;
 
 /// A window cannot be wider than this.
@@ -358,11 +359,12 @@ impl Window {
                 self.write(letter.filter(|letter| !letter.is_control()).unwrap_or('_'));
             }
             [0x90, size, style] => {
-                self.pen.size = match size & 3 {
+                let size = match size & 3 {
                     0 => 0.7,
                     2 => 1.3,
                     _ => 1.0,
                 };
+                self.pen.size = ROW * size;
                 self.pen.italic = style & 0x80 != 0;
                 self.pen.underline = style & 0x40 != 0;
             }
@@ -467,10 +469,9 @@ impl Window {
         // Which part of the window is in front of the anchor.
         let (column, row) = (self.anchor.min(8) % 3, self.anchor.min(8) / 3);
         let width = 0.8 / columns * self.columns as f64;
-        let height = ROW * size;
         let x = position(self.x, cells) - width * f64::from(column) / 2.0;
-        let y = position(self.y, 75.0) - height * self.rows.len() as f64 * f64::from(row) / 2.0;
-        let y = y.max(0.0) + height * first as f64;
+        let y = position(self.y, 75.0) - size * self.rows.len() as f64 * f64::from(row) / 2.0;
+        let y = y.max(0.0) + size * first as f64;
         let mut cue = match self.align {
             Align::Left => {
                 let x = x.max(0.0) + 0.8 / columns * left as f64;

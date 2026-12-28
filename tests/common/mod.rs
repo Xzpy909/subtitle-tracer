@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 
+pub mod broadcast;
 pub mod captions;
 
 /// What is shown from one moment on, in the format of Blu-ray discs.

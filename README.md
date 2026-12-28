@@ -19,13 +19,16 @@ of pictures become pictures to lay over the video.
 | DCSubtitle (cinema), Interop and SMPTE | `.xml` | | |
 | USF | `.usf` | Yes | |
 | CEA-608 and CEA-708 (American television) | `.scc`, `.mcc` | In the video | In the video, `c608`, `c708` |
+| ARIB (television in Japan and Brazil) | | Yes | |
+| EBU STL (European television) | `.stl` | | |
 
 And these, which only exist as text files: MicroDVD, SubViewer 1 and 2, MPL2,
 TMPlayer, VPlayer, SAMI, RealText, JACOsub, PJS, MPSub, AQTitle, Spruce STL and
 LRC. The format is recognized by what is in the file, not by its name.
 
-The packets of XSUB (DivX), SVCD and CVD can be read as well, but they are in AVI
-files and MPEG program streams, which need a reader of their own.
+The packets of XSUB (DivX), SVCD, CVD and Teletext can be read as well, but they
+are in AVI files, MPEG program streams and MPEG transport streams, which need a
+reader of their own.
 
 Captions in the video are found in H.264, HEVC and MPEG-2, also in the way of
 DVDs.
@@ -69,6 +72,16 @@ What is left out:
   written to ASS as horizontal.
 - **Captions in the video:** other kinds of video, such as VC-1 and AV1, and the
   old ways of cable television (SCTE-20) and ReplayTV
+- **EBU STL:** comments, data for other programs, and the language and groups of
+  the subtitles. The size of letters that are not of double height is up to the
+  player, and so is the box behind them.
+- **Teletext:** Arabic letters, block graphics, blinking, and what newer
+  televisions add (levels 2.5 and 3.5), such as other colors and letters that the
+  program draws
+- **ARIB:** letters that the program draws (shown as 〓), pictures, blinking,
+  frames, outlines, highlighted text, text in Unicode, and texts for a time of
+  day. Vertical text is marked as such, but written to ASS as horizontal, without
+  its place. Readings are small texts of their own above the words.
 
 ## Use
 
@@ -121,9 +134,13 @@ decoder that takes all packets of the video. It gives an `Item::Screen` for each
 change, with all that one `Channel` shows until its next one. White text on black
 is not marked, so that the player can choose.
 
+Teletext and ARIB give an `Item::Screen` too. For Teletext, `config` is what the
+`teletext_descriptor` of the stream contains, and each page is a `Channel`. After
+the last packet, `Decoder::finish` gives what is still waiting for more.
+
 After a seek, call `Decoder::reset` and go on from a packet for which
-`Format::is_key` is true. Captions have no such packets. Start some seconds
-earlier for them.
+`Format::is_key` is true. Captions, Teletext and ARIB have no such packets. Start
+some seconds earlier for them.
 
 `read_sup`, `read_vobsub` and `read_ttml_pictures` turn files with pictures into
 the same kind of packets. For tx3g, TTML, XSUB, SVCD, CVD and captions,
@@ -146,7 +163,7 @@ cargo run --example convert -- Moonforge.srt > Moonforge.ass
 3. **XML** (done): TTML, IMSC, EBU-TT, SMPTE-TT, TTML in MP4, DCSubtitle, USF
 4. **Other pictures** (done): DVB, XSUB, SVCD, CVD
 5. **American captions** (done): CEA-608, CEA-708, SCC, MCC
-6. **European and Japanese broadcast:** EBU STL, Teletext, ARIB
+6. **European and Japanese broadcast** (done): EBU STL, Teletext, ARIB
 7. **Blu-ray text:** HDMV TextST
 
 ## Tests

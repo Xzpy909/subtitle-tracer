@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
+use common::broadcast::{additions, choose_letters, row, teletext, title};
 use common::captions::{ERASE, groups, mcc, message, pop_on, scc};
 use common::{Set, dvb_segment, dvb_set, idx_and_sub, spu, sup};
 use subtitle_tracer::{
@@ -37,8 +38,11 @@ fn ffmpeg(arguments: &[&str]) -> Vec<u8> {
 
 /// Times in hundredths of a second, and the text without any tags.
 fn cues_of_ffmpeg(path: &Path) -> Vec<(i64, i64, String)> {
-    let ass = ffmpeg(&["-i", path.to_str().unwrap(), "-f", "ass", "-"]);
-    let ass = String::from_utf8(ass).unwrap();
+    events(&ffmpeg(&["-i", path.to_str().unwrap(), "-f", "ass", "-"]))
+}
+
+fn events(ass: &[u8]) -> Vec<(i64, i64, String)> {
+    let ass = String::from_utf8_lossy(ass);
     let time = |text: &str| {
         let numbers = text
             .split([':', '.'])
@@ -601,4 +605,126 @@ fn captions_in_videos() {
         let theirs: Vec<_> = theirs.map(|cue| (cue.0, words(&cue.2))).collect();
         assert_eq!(ours, theirs, "{name}");
     }
+}
+
+/// Puts Teletext into a stream of digital television.
+fn transport_stream(packets: &[Packet]) -> Vec<u8> {
+    let checksum = |data: &[u8]| {
+        let bit = |sum: u32| sum << 1 ^ if sum >> 31 == 1 { 0x04c1_1db7 } else { 0 };
+        let byte =
+            |sum: u32, byte: &u8| (0..8).fold(sum ^ u32::from(*byte) << 24, |sum, _| bit(sum));
+        data.iter().fold(u32::MAX, byte)
+    };
+    let table = |id: u8, contents: &[u8]| {
+        let length = contents.len() as u8 + 9;
+        let mut table = vec![id, 0xb0, length, 0, 1, 0xc1, 0, 0];
+        table.extend(contents);
+        table.extend(checksum(&table).to_be_bytes());
+        table.insert(0, 0);
+        table.resize(184, 255);
+        table
+    };
+    let programs = table(0, &[0, 1, 0xe1, 0]);
+    let streams = [0xe1, 1, 0xf0, 0, 6, 0xe1, 1, 0xf0, 7, 0x56, 5];
+    let streams = table(2, &[&streams[..], b"eng\x10\x88"].concat());
+    let mut units = vec![(0, programs), (0x100, streams)];
+    let mut clocks = Vec::new();
+    for packet in packets {
+        let time = packet.start as u64 * 9 / 100_000;
+        let length = (packet.data.len() as u16 + 39).to_be_bytes();
+        let mut data = vec![0, 0, 1, 0xbd, length[0], length[1], 0x84, 0x80, 36];
+        data.push(0x21 | (time >> 29) as u8 & 14);
+        data.extend((((time >> 15 & 0x7fff) << 1 | 1) as u16).to_be_bytes());
+        data.extend((((time & 0x7fff) << 1 | 1) as u16).to_be_bytes());
+        data.resize(45, 255);
+        data.extend(&packet.data);
+        units.push((0x101, data));
+        clocks.push(time as u32 >> 1);
+    }
+    let mut stream = Vec::new();
+    let mut counter = 0;
+    let mut clocks = clocks.into_iter();
+    for (id, data) in units {
+        if id == 0x101 {
+            // The clock of the stream has a packet of its own.
+            stream.extend([0x47, 1, 1, 0x20, 183, 0x10]);
+            stream.extend(clocks.next().unwrap().to_be_bytes());
+            stream.extend([0x7e, 0]);
+            stream.resize(stream.len().next_multiple_of(188), 255);
+        }
+        for (i, part) in data.chunks(184).enumerate() {
+            let start = if i == 0 { 0x40 } else { 0 };
+            stream.extend([0x47, start | (id >> 8) as u8, id as u8]);
+            stream.push(0x10 | if id == 0x101 { counter } else { 0 });
+            counter = (counter + u8::from(id == 0x101)) % 16;
+            stream.extend(part);
+        }
+    }
+    stream
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn teletext_pages() {
+    let more = [(60, 4, 0), (12, 0x12, b'e'.into()), (14, 15, 0x55)];
+    let pages = [
+        vec![
+            row(888, 20, 8, b"\x0d\x0b\x0b\x03Moonforge {1}\x07is\x0a\x0a"),
+            row(888, 22, 14, b"\x0d\x0b\x0bopen #\x0a\x0a"),
+        ],
+        vec![],
+        vec![
+            additions(888, &more),
+            row(888, 20, 10, b"\x0b\x0be # Whiplash"),
+        ],
+        vec![
+            choose_letters(888, 28, 36),
+            row(888, 3, 5, b"\x0b\x0bMoonforge"),
+        ],
+        vec![],
+    ];
+    let packets = (1..).zip(pages).map(|(second, rows)| {
+        let lines = [vec![title(888, true, 0)], rows, vec![title(800, true, 0)]];
+        Packet {
+            start: second * 1_000_000_000,
+            duration: None,
+            data: teletext(&lines.concat()),
+        }
+    });
+    let packets: Vec<_> = packets.collect();
+    let mut decoder = Decoder::new(Format::Teletext, b"eng\x10\x88").unwrap();
+    let mut shown = Vec::new();
+    for packet in &packets {
+        decoder
+            .push(&packet.data, None, packet.start, None)
+            .unwrap();
+        while let Some(Item::Screen(screen)) = decoder.next_item() {
+            let text = screen.cues.iter().map(Cue::plain_text);
+            shown.push((screen.start / 10_000_000, text.collect::<String>()));
+        }
+    }
+    let path = folder("teletext").join("a.ts");
+    fs::write(&path, transport_stream(&packets)).unwrap();
+    let ass = ffmpeg(&[
+        "-copyts",
+        "-txt_format",
+        "ass",
+        "-txt_page",
+        "888",
+        "-i",
+        path.to_str().unwrap(),
+        "-f",
+        "ass",
+        "-",
+    ]);
+    let expected = events(&ass);
+    let trim = |text: String| {
+        let lines = text.lines().map(|line| line.trim().replace('\u{a0}', " "));
+        lines.filter(|line| !line.is_empty()).collect::<Vec<_>>()
+    };
+    let shown = shown.into_iter().map(|(start, text)| (start, trim(text)));
+    let expected = expected
+        .into_iter()
+        .map(|(start, _, text)| (start, trim(text)));
+    assert_eq!(shown.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
 }

@@ -1,4 +1,4 @@
-use crate::{encoding, files, srt, xml};
+use crate::{ebu_stl, encoding, files, srt, xml};
 
 /// A subtitle format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,6 +38,8 @@ pub enum Format {
     AqTitle,
     /// The `.stl` files of Spruce and DVD Studio Pro.
     SpruceStl,
+    /// The `.stl` files of the European broadcasters.
+    EbuStl,
     /// Lyrics (`.lrc`).
     Lrc,
     /// TTML, also called DFXP, with its profiles IMSC, EBU-TT and SMPTE-TT, as a
@@ -74,6 +76,10 @@ pub enum Format {
     Cea608Mp4,
     /// A track with CEA-708 captions in an MP4 or MOV file (`c708`).
     Cea708Mp4,
+    /// Teletext subtitles of European digital television.
+    Teletext,
+    /// The captions of Japanese and Brazilian television (ARIB STD-B24).
+    Arib,
     /// The CEA-608 and CEA-708 captions inside of an H.264 video.
     H264Captions,
     /// The CEA-608 and CEA-708 captions inside of an HEVC video.
@@ -95,6 +101,9 @@ impl Format {
         }
         if data.starts_with(&[0, 0, 1, 0xba]) {
             return Some(Format::VobSub);
+        }
+        if ebu_stl::is_stl(data) {
+            return Some(Format::EbuStl);
         }
         let start = &data[..data.len().min(1 << 16)];
         let (text, _) = encoding::decode(start, None);
@@ -136,6 +145,7 @@ impl Format {
             "S_HDMV/PGS" => Format::Pgs,
             "S_VOBSUB" => Format::VobSub,
             "S_DVBSUB" => Format::DvbSub,
+            "S_ARIBSUB" => Format::Arib,
             _ => return None,
         })
     }
@@ -188,6 +198,8 @@ impl Format {
             Format::DvbSub => crate::dvb::is_key(packet),
             Format::Cea608Mp4
             | Format::Cea708Mp4
+            | Format::Teletext
+            | Format::Arib
             | Format::H264Captions
             | Format::HevcCaptions
             | Format::Mpeg2Captions => false,
