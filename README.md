@@ -14,6 +14,7 @@ of pictures become pictures to lay over the video.
 | Timed text (tx3g) | | | Yes |
 | PGS (Blu-ray) | `.sup` | Yes | |
 | VobSub (DVD) | `.idx` with `.sub` | Yes | |
+| DVB (television) | | Yes | |
 | TTML: DFXP, IMSC, EBU-TT, SMPTE-TT | `.ttml`, `.dfxp`, `.xml` | | `stpp`, `dfxp` |
 | DCSubtitle (cinema), Interop and SMPTE | `.xml` | | |
 | USF | `.usf` | Yes | |
@@ -21,6 +22,9 @@ of pictures become pictures to lay over the video.
 And these, which only exist as text files: MicroDVD, SubViewer 1 and 2, MPL2,
 TMPlayer, VPlayer, SAMI, RealText, JACOsub, PJS, MPSub, AQTitle, Spruce STL and
 LRC. The format is recognized by what is in the file, not by its name.
+
+The packets of XSUB (DivX), SVCD and CVD can be read as well, but they are in AVI
+files and MPEG program streams, which need a reader of their own.
 
 What is left out:
 
@@ -31,6 +35,12 @@ What is left out:
 - **tx3g:** karaoke, highlights, scrolling, blinking and links
 - **VobSub:** custom colors of the `.idx` file, color changes within a picture,
   and the larger pictures of HD DVD
+- **DVB:** objects that consist of characters, depth for 3D screens, and the
+  separate colors for HDR
+- **SVCD:** moving pictures. Which size of the screen the positions are meant for
+  is written down nowhere. They are taken for pixels of the video, which is a
+  guess. The same goes for CVD.
+- **CVD:** the colors for menus
 - **MicroDVD:** positions in pixels, and the character set of the file
 - **SubViewer:** the font size
 - **SAMI:** the looks of the style sheet. `Cue::language` tells the languages
@@ -96,8 +106,8 @@ After a seek, call `Decoder::reset` and go on from a packet for which
 `Format::is_key` is true.
 
 `read_sup`, `read_vobsub` and `read_ttml_pictures` turn files with pictures into
-the same kind of packets. For tx3g and TTML, `Decoder::set_size` tells the size of
-the track.
+the same kind of packets. For tx3g, TTML, XSUB, SVCD and CVD, `Decoder::set_size`
+tells the size of the track or video.
 
 To turn a text file into ASS:
 
@@ -111,7 +121,7 @@ cargo run --example convert -- Moonforge.srt > Moonforge.ass
 2. **Other text files** (done): MicroDVD, SubViewer, MPL2, TMPlayer, VPlayer, SAMI,
    RealText, JACOsub, PJS, MPSub, AQTitle, Spruce STL, LRC
 3. **XML** (done): TTML, IMSC, EBU-TT, SMPTE-TT, TTML in MP4, DCSubtitle, USF
-4. **Other pictures:** DVB, XSUB, SVCD, CVD
+4. **Other pictures** (done): DVB, XSUB, SVCD, CVD
 5. **American captions:** CEA-608, CEA-708, SCC, MCC
 6. **European and Japanese broadcast:** EBU STL, Teletext, ARIB
 7. **Blu-ray text:** HDMV TextST

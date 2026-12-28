@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
-use common::{Set, idx_and_sub, spu, sup};
+use common::{Set, dvb_segment, dvb_set, idx_and_sub, spu, sup};
 use subtitle_tracer::{
-    Cue, Decoder, Format, Item, Options, Picture, TextFile, Track, read_sup, read_ttml_pictures,
-    read_vobsub,
+    Cue, Decoder, Format, Item, Options, Packet, Picture, TextFile, Track, read_sup,
+    read_ttml_pictures, read_vobsub,
 };
 
 fn folder(name: &str) -> PathBuf {
@@ -328,4 +328,102 @@ fn pictures() {
         (720, 480),
         &[10, 22, 28, 35],
     );
+}
+
+/// A Matroska file with one subtitle track.
+fn matroska(codec: &str, config: &[u8], packets: &[Packet]) -> Vec<u8> {
+    let element = |id: &[u8], contents: &[u8]| {
+        let size = (contents.len() as u64 | 1 << 56).to_be_bytes();
+        [id, &size, contents].concat()
+    };
+    let track = [
+        element(&[0xd7], &[1]),
+        element(&[0x73, 0xc5], &[1]),
+        element(&[0x83], &[17]),
+        element(&[0x86], codec.as_bytes()),
+        element(&[0x63, 0xa2], config),
+    ];
+    let mut contents = element(&[0x15, 0x49, 0xa9, 0x66], &[]);
+    contents.extend(element(
+        &[0x16, 0x54, 0xae, 0x6b],
+        &element(&[0xae], &track.concat()),
+    ));
+    for packet in packets {
+        let time = (packet.start / 1_000_000) as u32;
+        let block = [&[0x81, 0, 0, 0x80][..], &packet.data].concat();
+        let cluster = [
+            element(&[0xe7], &time.to_be_bytes()),
+            element(&[0xa3], &block),
+        ];
+        contents.extend(element(&[0x1f, 0x43, 0xb6, 0x75], &cluster.concat()));
+    }
+    let header = element(&[0x42, 0x82], b"matroska");
+    let mut file = element(&[0x1a, 0x45, 0xdf, 0xa3], &header);
+    file.extend(element(&[0x18, 0x53, 0x80, 0x67], &contents));
+    file
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn dvb() {
+    let folder = folder("dvb");
+    let packet = |tenths: i64, data| Packet {
+        start: tenths * 100_000_000,
+        duration: None,
+        data,
+    };
+    let clear = [dvb_segment(0x10, 1, &[5, 0x10]), dvb_segment(0x80, 1, &[])];
+    // FFmpeg skips a page with the same version as the one before.
+    let mut last = dvb_set(300);
+    last[7] |= 0x20;
+    let track = Track {
+        format: Format::DvbSub,
+        config: vec![0, 1, 0, 1, 0x10],
+        language: None,
+        name: None,
+        packets: vec![
+            packet(10, dvb_set(40)),
+            packet(20, clear.concat()),
+            packet(30, last),
+        ],
+    };
+    let path = folder.join("a.mkv");
+    let file = matroska("S_DVBSUB", &track.config, &track.packets);
+    fs::write(&path, file).unwrap();
+    compare_pictures(&track, &path, (720, 576), &[5, 15, 25, 35]);
+}
+
+/// FFmpeg makes the AVI file, too.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn xsub() {
+    let folder = folder("xsub");
+    let (source, path) = (folder.join("a.idx"), folder.join("a.avi"));
+    let (idx, sub) = idx_and_sub(&spu());
+    fs::write(&source, idx).unwrap();
+    fs::write(folder.join("a.sub"), sub).unwrap();
+    let source = source.to_str().unwrap();
+    let output = path.to_str().unwrap();
+    ffmpeg(&["-i", source, "-map", "0:1", "-c:s", "xsub", output]);
+    let file = fs::read(&path).unwrap();
+    let starts = (0..file.len()).filter(|&at| file[at..].starts_with(b"00sb"));
+    let mut packets = Vec::new();
+    for at in starts {
+        let size = u32::from_le_bytes(file[at + 4..at + 8].try_into().unwrap());
+        let data = file[at + 8..].get(..size as usize).unwrap_or_default();
+        if data.starts_with(b"[") {
+            packets.push(Packet {
+                data: data.to_vec(),
+                ..Packet::default()
+            });
+        }
+    }
+    let track = Track {
+        format: Format::Xsub,
+        config: b"DXSB".to_vec(),
+        language: None,
+        name: None,
+        packets,
+    };
+    compare_pictures(&track, &path, (720, 480), &[10, 22, 28, 35]);
 }

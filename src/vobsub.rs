@@ -232,8 +232,7 @@ impl State {
                 pixels.extend(std::iter::repeat_n(colors[value], length).flatten());
                 x += length;
             }
-            // Rows start at whole bytes.
-            nibbles.at = nibbles.at.next_multiple_of(2);
+            nibbles.align();
         }
         Ok(Part {
             x: left as u32,
@@ -247,22 +246,27 @@ impl State {
 }
 
 /// Reads half bytes.
-struct Nibbles<'a> {
-    data: &'a [u8],
-    at: usize,
+pub(crate) struct Nibbles<'a> {
+    pub data: &'a [u8],
+    pub at: usize,
 }
 
 impl Nibbles<'_> {
-    fn next(&mut self) -> Option<usize> {
+    pub fn next(&mut self) -> Option<usize> {
         let byte = usize::from(*self.data.get(self.at / 2)?);
         let shift = if self.at.is_multiple_of(2) { 4 } else { 0 };
         self.at += 1;
         Some(byte >> shift & 15)
     }
 
+    /// Goes on at a whole byte, where rows start.
+    pub fn align(&mut self) {
+        self.at = self.at.next_multiple_of(2);
+    }
+
     /// Reads a pixel value and how often it comes. 0 stands for the rest of the
     /// row.
-    fn run(&mut self) -> Option<(usize, usize)> {
+    pub fn run(&mut self) -> Option<(usize, usize)> {
         let mut code = self.next()?;
         // The number of zeros in front tells how long the code is.
         for limit in [0x4, 0x10, 0x40] {
