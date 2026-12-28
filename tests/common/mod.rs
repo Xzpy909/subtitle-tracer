@@ -4,6 +4,7 @@
 
 pub mod broadcast;
 pub mod captions;
+pub mod textst;
 
 /// What is shown from one moment on, in the format of Blu-ray discs.
 pub struct Set {

@@ -1,8 +1,8 @@
 use crate::captions::{self, Channel};
 use crate::files::{self, Input};
 use crate::{
-    Cue, Encoding, Error, Format, Result, dcsubtitle, ebu_stl, encoding, srt, ttml, usf, webvtt,
-    xml,
+    Cue, Encoding, Error, Format, Result, dcsubtitle, ebu_stl, encoding, srt, textst, ttml, usf,
+    webvtt, xml,
 };
 
 /// What a file with text does not tell about itself.
@@ -35,8 +35,8 @@ pub struct TextFile {
 /// Something in a file that could not be read. It was skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Warning {
-    /// The line in the file, where 1 is the first. In EBU STL, it is the number of
-    /// a block of text.
+    /// The line in the file, where 1 is the first. In EBU STL and TextST, it is the
+    /// number of a block of text.
     pub line: usize,
     /// What is wrong there.
     pub kind: WarningKind,
@@ -70,8 +70,11 @@ impl TextFile {
     pub fn parse(data: &[u8], options: &Options) -> Result<TextFile> {
         let format = Format::detect(data).ok_or(Error::UnknownFormat)?;
         let mut warnings = Vec::new();
-        if format == Format::EbuStl {
-            let mut cues = ebu_stl::parse(data, options, &mut warnings);
+        if let Format::EbuStl | Format::TextSt = format {
+            let mut cues = match format {
+                Format::EbuStl => ebu_stl::parse(data, options, &mut warnings),
+                _ => textst::parse(data, options, &mut warnings),
+            };
             cues.sort_by_key(|cue| cue.start);
             return Ok(TextFile {
                 format,

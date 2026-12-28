@@ -21,6 +21,7 @@ use common::captions::{
     ERASE, NEW_LINE, PAINT_ON, address, distribution_packet, groups, mcc, message, odd, pop_on,
     scc, service, window,
 };
+use common::textst;
 use common::{
     Set, cvd, dvb_segment, dvb_set, idx_and_sub, pgs_packet, picture_document, png, spu, sup, svcd,
     xsub,
@@ -191,6 +192,13 @@ fn samples() -> Vec<(Format, Vec<u8>, Vec<Vec<u8>>)> {
                 arib(0x80, &japanese),
             ],
         ),
+        (
+            Format::TextSt,
+            textst::segment(0x81, &textst::styles()),
+            textst::dialogs()
+                .map(|text| textst::segment(0x82, &text))
+                .to_vec(),
+        ),
         (Format::Ttml, vec![], vec![ttml.clone(), document, attached]),
         (Format::TtmlSmooth, vec![], vec![ttml]),
         (Format::TtmlPictures, vec![], pictures),
@@ -274,7 +282,10 @@ fn round(seed: u64) {
     let others = others.map(|sample| sample.1);
     let (scc, mcc) = (scc(), mcc());
     let texts = others.chain([SRT, VTT, &scc, &mcc]);
-    for mut data in texts.map(|text| text.as_bytes().to_vec()).chain([stl()]) {
+    for mut data in texts
+        .map(|text| text.as_bytes().to_vec())
+        .chain([stl(), textst::file(&textst::dialogs())])
+    {
         random.damage(&mut data);
         if let Ok(file) = TextFile::parse(&data, &options) {
             AssWriter::new(640, 480).script(&file.cues);
